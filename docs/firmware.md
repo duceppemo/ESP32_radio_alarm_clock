@@ -93,4 +93,4 @@ All hardware in the README's wiring table is wired and working. Still open:
 - **RDS station name and RadioText do not decode on this unit.** The read is bounded and safe, but this SI4730-D60 always answers with an error. The driver's author notes RDS is not guaranteed on SI4730-D60 modules; an SI4735 may work unchanged.
 - **FM only.** The module can receive AM; the firmware does not use it.
 - **Region** can only be changed from the dashboard, not the TFT menu.
-- **Wiring diagram** does not show the reset (A0) and mute (A4) lines, and the mute transistor circuit is undocumented.
+- **The mute transistor circuit** (part and resistor values) and the amp's power pin are undocumented.

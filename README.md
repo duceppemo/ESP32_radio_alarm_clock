@@ -50,6 +50,8 @@
 | 1 | JST SH 4-pin to male header cable | 4209 | 1528-4209-ND | I2C to the radio module |
 | 2 | JST PH 3-pin to male header cable | 3893 | 1528-2696-ND | Not yet assigned |
 
+The [enclosure](enclosure/) replaces the three panel-mount buttons with four 6 × 6 mm tactile switches and adds two tinted panes, screws and feet; see its [parts list](enclosure/README.md#parts-to-add).
+
 ## Wiring
 
 ![Wiring diagram](docs/wiring-diagram.svg)
@@ -64,7 +66,7 @@
 | A5 | Piezo buzzer |
 | BAT | Battery positive, through the slide switch |
 
-- The diagram does not show the A0 and A4 lines. The mute transistor's type and resistor values are not documented yet.
+- The mute transistor's type and resistor values are not documented yet, and neither is the pin that powers the amp.
 - Audio is analog: radio module → amp → speaker, with the speaker leads soldered to the amp. The buzzer is a separate sound source.
 - Only the battery's positive lead goes through the switch; ground goes straight to the Feather. Check the battery connector's polarity against the Feather before plugging it in.
 - The CR1220 sits in the RTC breakout's holder. Without it the clock loses the time whenever power is removed.
@@ -90,13 +92,19 @@
 - **Menu buttons (D0/D1/D2 on the Feather)** — D0 selects, or goes back when held for 1 s; D1 and D2 move up and down. While an alarm rings, tapping D0 snoozes and holding it dismisses.
 - **Slide switch** — disconnects the battery. USB power bypasses it.
 
+The illustrated [user manual](docs/user-manual.md) covers setup, alarms, the radio and the dashboard.
+
 ## Status
 
 Everything on the wiring table is wired and working on real hardware. Open items are listed in [docs/firmware.md](docs/firmware.md#status--known-gaps).
 
 ## Enclosure
 
-A 3D-printable OpenSCAD draft is in [enclosure/](enclosure/). It has not been printed yet.
+A 3D-printable OpenSCAD draft is in [enclosure/](enclosure/): display and speaker on the front behind a tinted pane, a wide snooze bar on top. It has not been printed yet. The [assembly manual](docs/assembly-manual.md) covers wiring the electronics and fitting them into the case.
+
+<p align="center">
+  <img src="enclosure/preview.png" alt="Render of the enclosure model" width="640">
+</p>
 
 ## Contributing
 
