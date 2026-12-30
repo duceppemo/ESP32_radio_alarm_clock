@@ -1,161 +1,146 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1400 780" width="1400" height="780" role="img" aria-label="Wiring diagram of the ESP32-S3 Reverse TFT Feather at the center, with the DS3231 RTC, VEML7700 light sensor, 7-segment display, and SI4730 radio module daisy-chained on one I2C STEMMA QT bus above it; an FM wire antenna feeding the radio module; a CR1220 coin cell seated in the RTC's own holder; an analog audio line running directly from the radio module down to the STEMMA amp and on to the speaker, bypassing the Feather entirely; a lithium battery through an inline SPDT switch on the positive lead only into its left side; and a panel snooze button, two low-profile volume buttons, and a piezo buzzer wired directly to spare GPIO pins below it." xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 850" width="1000" height="850" role="img" aria-label="Wiring diagram. The ESP32-S3 Reverse TFT Feather is at the centre. Its STEMMA QT I2C bus daisy-chains the DS3231 RTC, the VEML7700 light sensor, the 7-segment display and the SI4730 FM radio module. A wire antenna feeds the radio module. The radio module's analog audio goes to the amp and on to the speaker, with a mute transistor on that line switched by pin A4; pin A0 resets the radio module. The battery's ground goes straight to the Feather and its positive lead goes through a slide switch. Pin A1 goes to the snooze button, A2 and A3 to the volume buttons, and A5 to the piezo buzzer." font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <filter id="shadow" x="-10%" y="-15%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#0f172a" flood-opacity="0.10"/>
+    </filter>
+  </defs>
 
-  <!-- page background -->
-  <rect x="0" y="0" width="1400" height="780" fill="#eef1f3"/>
+  <!-- A light card of its own, so the diagram reads the same on GitHub's light and dark themes. -->
+  <rect x="1" y="1" width="998" height="848" rx="24" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
 
-  <!-- drawing frame -->
-  <rect x="20" y="20" width="1360" height="740" fill="none" stroke="#c7ced6" stroke-width="1"/>
-  <g stroke="#9aa5b1" stroke-width="1.5" opacity="0.8">
-    <path d="M20,44 20,20 44,20" fill="none"/>
-    <path d="M1356,20 1380,20 1380,44" fill="none"/>
-    <path d="M1380,736 1380,760 1356,760" fill="none"/>
-    <path d="M44,760 20,760 20,736" fill="none"/>
-  </g>
-  <text x="1372" y="748" text-anchor="end" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="#3f4750">ESP32_radio_alarm_clock &#183; wiring ref &#183; rev A</text>
+  <text x="40" y="62" font-size="32" font-weight="700" fill="#0f172a">Wiring</text>
+  <text x="40" y="90" font-size="16" fill="#475569">Every connection between the Feather and the other parts</text>
 
-  <!-- ============ WIRES (drawn first, under boxes) ============ -->
+  <!-- Wires, drawn under the parts -->
+  <path d="M860,90 L860,120" fill="none" stroke="#64748b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M430,350 L430,285 L140,285 L140,220" fill="none" stroke="#0d9488" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M240,170 L280,170" fill="none" stroke="#0d9488" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M480,170 L520,170" fill="none" stroke="#0d9488" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M720,170 L760,170" fill="none" stroke="#0d9488" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M600,350 L600,270 L800,270 L800,220" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M900,220 L900,430" fill="none" stroke="#d97706" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M860,345 L900,345" fill="none" stroke="#d97706" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M860,510 L860,560" fill="none" stroke="#d97706" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M650,410 L770,410 L770,380" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M230,380 L350,380" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 9"/>
+  <path d="M90,440 L90,480" fill="none" stroke="#dc2626" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M230,520 L290,520 L290,440 L350,440" fill="none" stroke="#dc2626" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M400,550 L400,610 L225,610 L225,670" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M460,550 L460,670" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M600,550 L600,610 L665,610 L665,670" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 
-  <!-- I2C / STEMMA QT bus -->
-  <g fill="none" stroke="#0e7c86" stroke-width="2.5">
-    <path d="M560,330 560,190"/>
-    <path d="M620,145 680,145"/>
-    <path d="M840,145 900,145"/>
-    <path d="M1060,145 1150,145"/>
-  </g>
-  <text x="565" y="255" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#0e7c86">I2C &#183; STEMMA QT</text>
-  <text x="1063" y="132" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="#0e7c86">SH4 cable</text>
+  <!-- Parts -->
+  <rect x="770" y="22" width="180" height="68" rx="14" fill="#f1f5f9" stroke="#64748b" stroke-width="2" filter="url(#shadow)"/>
+  <text x="860" y="51" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">FM antenna</text>
+  <text x="860" y="76" text-anchor="middle" font-size="16" fill="#475569">wire, 75 cm</text>
+  <rect x="40" y="120" width="200" height="100" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="2" filter="url(#shadow)"/>
+  <text x="140" y="165" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Precision RTC</text>
+  <text x="140" y="190" text-anchor="middle" font-size="16" fill="#475569">DS3231 + CR1220 cell</text>
+  <rect x="280" y="120" width="200" height="100" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="2" filter="url(#shadow)"/>
+  <text x="380" y="165" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Light sensor</text>
+  <text x="380" y="190" text-anchor="middle" font-size="16" fill="#475569">VEML7700</text>
+  <rect x="520" y="120" width="200" height="100" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="2" filter="url(#shadow)"/>
+  <text x="620" y="165" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">7-segment display</text>
+  <text x="620" y="190" text-anchor="middle" font-size="16" fill="#475569">4-digit, red</text>
+  <rect x="760" y="120" width="200" height="100" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="2" filter="url(#shadow)"/>
+  <text x="860" y="165" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">FM radio module</text>
+  <text x="860" y="190" text-anchor="middle" font-size="16" fill="#475569">SI4730-D60</text>
+  <rect x="40" y="350" width="190" height="90" rx="14" fill="#fef2f2" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+  <text x="135" y="390" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Li-Po battery</text>
+  <text x="135" y="415" text-anchor="middle" font-size="16" fill="#475569">3.7 V single cell</text>
+  <rect x="40" y="480" width="190" height="80" rx="14" fill="#fef2f2" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+  <text x="135" y="515" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Slide switch</text>
+  <text x="135" y="540" text-anchor="middle" font-size="16" fill="#475569">battery on / off</text>
+  <rect x="680" y="310" width="180" height="70" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#shadow)"/>
+  <text x="770" y="340" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Mute transistor</text>
+  <text x="770" y="365" text-anchor="middle" font-size="16" fill="#475569">shunts audio to GND</text>
+  <rect x="760" y="430" width="200" height="80" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#shadow)"/>
+  <text x="860" y="465" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Audio amp</text>
+  <text x="860" y="490" text-anchor="middle" font-size="16" fill="#475569">STEMMA, mono class D</text>
+  <rect x="760" y="560" width="200" height="80" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#shadow)"/>
+  <text x="860" y="595" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Speaker</text>
+  <text x="860" y="620" text-anchor="middle" font-size="16" fill="#475569">4 Ω</text>
+  <rect x="130" y="670" width="190" height="90" rx="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2" filter="url(#shadow)"/>
+  <text x="225" y="710" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Snooze button</text>
+  <text x="225" y="735" text-anchor="middle" font-size="16" fill="#475569">to GND</text>
+  <rect x="355" y="670" width="210" height="90" rx="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2" filter="url(#shadow)"/>
+  <text x="460" y="710" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Volume buttons</text>
+  <text x="460" y="735" text-anchor="middle" font-size="16" fill="#475569">Vol+ and Vol−, to GND</text>
+  <rect x="590" y="670" width="150" height="90" rx="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2" filter="url(#shadow)"/>
+  <text x="665" y="710" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Piezo buzzer</text>
+  <text x="665" y="735" text-anchor="middle" font-size="16" fill="#475569">alarm tones</text>
+  <rect x="350" y="350" width="300" height="200" rx="18" fill="#0f172a" filter="url(#shadow)"/>
+  <text x="500" y="428" text-anchor="middle" font-size="23" font-weight="700" fill="#ffffff">ESP32-S3 Reverse</text>
+  <text x="500" y="457" text-anchor="middle" font-size="23" font-weight="700" fill="#ffffff">TFT Feather</text>
+  <text x="500" y="489" text-anchor="middle" font-size="16" fill="#cbd5e1">TFT, 3 menu buttons, USB-C</text>
 
-  <!-- FM antenna feed into the radio module -->
-  <path d="M1255,76 1255,100" fill="none" stroke="#3f4750" stroke-width="2.5"/>
-  <text x="1263" y="92" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="#3f4750">RF</text>
-  <circle cx="1255" cy="76" r="3.5" fill="#3f4750"/>
-  <circle cx="1255" cy="100" r="3.5" fill="#3f4750"/>
+  <!-- Wire ends, pin labels -->
+  <circle cx="860" cy="90" r="5.5" fill="#64748b" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="860" cy="120" r="5.5" fill="#64748b" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="430" cy="350" r="5.5" fill="#0d9488" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="140" cy="220" r="5.5" fill="#0d9488" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="240" cy="170" r="5.5" fill="#0d9488" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="280" cy="170" r="5.5" fill="#0d9488" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="480" cy="170" r="5.5" fill="#0d9488" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="520" cy="170" r="5.5" fill="#0d9488" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="720" cy="170" r="5.5" fill="#0d9488" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="760" cy="170" r="5.5" fill="#0d9488" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="600" cy="350" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="800" cy="220" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="900" cy="220" r="5.5" fill="#d97706" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="900" cy="430" r="5.5" fill="#d97706" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="860" cy="345" r="5.5" fill="#d97706" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="900" cy="345" r="5.5" fill="#d97706" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="900" cy="345" r="5.5" fill="#d97706" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="860" cy="510" r="5.5" fill="#d97706" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="860" cy="560" r="5.5" fill="#d97706" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="650" cy="410" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="770" cy="380" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="230" cy="380" r="5.5" fill="#475569" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="350" cy="380" r="5.5" fill="#475569" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="90" cy="440" r="5.5" fill="#dc2626" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="90" cy="480" r="5.5" fill="#dc2626" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="230" cy="520" r="5.5" fill="#dc2626" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="350" cy="440" r="5.5" fill="#dc2626" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="400" cy="550" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="225" cy="670" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="460" cy="550" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="460" cy="670" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="600" cy="550" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="665" cy="670" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="2"/>
 
-  <!-- power: battery + through switch to Feather BAT+ -->
-  <g fill="none" stroke="#b8402c" stroke-width="2.5">
-    <path d="M235,390 270,390"/>
-    <path d="M410,390 490,388"/>
-  </g>
-  <text x="236" y="378" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="#b8402c">BAT+</text>
+  <rect x="210.5" y="271" width="149" height="28" rx="14" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+  <text x="285" y="290.5" text-anchor="middle" font-size="16" font-weight="600" fill="#0d9488">I2C, STEMMA QT</text>
+  <rect x="652" y="256" width="96" height="28" rx="14" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="700" y="275.5" text-anchor="middle" font-size="16" font-weight="600" fill="#7c3aed">A0 reset</text>
+  <rect x="834" y="251" width="132" height="28" rx="14" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+  <text x="900" y="270.5" text-anchor="middle" font-size="16" font-weight="600" fill="#d97706">analog audio</text>
+  <rect x="661" y="396" width="88" height="28" rx="14" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="705" y="415.5" text-anchor="middle" font-size="16" font-weight="600" fill="#7c3aed">A4 mute</text>
+  <rect x="264" y="366" width="52" height="28" rx="14" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+  <text x="290" y="385.5" text-anchor="middle" font-size="16" font-weight="600" fill="#475569">GND</text>
+  <rect x="255" y="466" width="70" height="28" rx="14" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="290" y="485.5" text-anchor="middle" font-size="16" font-weight="600" fill="#dc2626">BAT +</text>
+  <rect x="290" y="596" width="44" height="28" rx="14" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="312" y="615.5" text-anchor="middle" font-size="16" font-weight="600" fill="#7c3aed">A1</text>
+  <rect x="420.5" y="596" width="79" height="28" rx="14" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="460" y="615.5" text-anchor="middle" font-size="16" font-weight="600" fill="#7c3aed">A2, A3</text>
+  <rect x="643" y="626" width="44" height="28" rx="14" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="665" y="645.5" text-anchor="middle" font-size="16" font-weight="600" fill="#7c3aed">A5</text>
 
-  <!-- ground: battery - straight to Feather GND, bypassing the switch -->
-  <path d="M150,455 150,520 610,520 610,510" fill="none" stroke="#3a4450" stroke-width="2.5" stroke-dasharray="1 6" stroke-linecap="round"/>
-  <text x="220" y="512" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3a4450">GND (bypasses switch)</text>
-
-  <!-- audio: Radio module -> Amp -> Speaker (pure analog, never touches the Feather) -->
-  <g fill="none" stroke="#b06a15" stroke-width="2.5">
-    <path d="M1200,190 1200,320 925,320 925,365"/>
-    <path d="M1010,385 1090,385"/>
-    <path d="M1010,410 1090,410"/>
-  </g>
-  <text x="1000" y="308" text-anchor="end" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#b06a15">AUDIO OUT (analog, radio module)</text>
-  <text x="1020" y="428" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="#b06a15">SPK +/&#8211;</text>
-
-  <!-- GPIO: Feather -> snooze button, Feather -> volume buttons, Feather -> piezo buzzer -->
-  <g fill="none" stroke="#6d4fa0" stroke-width="2.5">
-    <path d="M560,510 560,590 515,590 515,630"/>
-    <path d="M700,510 700,590 755,590 755,630"/>
-    <path d="M750,480 970,480 970,630"/>
-  </g>
-  <text x="410" y="605" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#6d4fa0">GPIO IN + GND</text>
-  <text x="765" y="605" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#6d4fa0">GPIO &#215;2 (Vol+ / Vol-)</text>
-  <text x="760" y="468" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#6d4fa0">GPIO OUT + GND</text>
-
-  <!-- connection dots -->
-  <g fill="#0e7c86">
-    <circle cx="560" cy="330" r="3.5"/><circle cx="560" cy="190" r="3.5"/>
-    <circle cx="620" cy="145" r="3.5"/><circle cx="680" cy="145" r="3.5"/>
-    <circle cx="840" cy="145" r="3.5"/><circle cx="900" cy="145" r="3.5"/>
-    <circle cx="1060" cy="145" r="3.5"/><circle cx="1150" cy="145" r="3.5"/>
-  </g>
-  <g fill="#b8402c">
-    <circle cx="235" cy="390" r="3.5"/><circle cx="270" cy="390" r="3.5"/>
-    <circle cx="410" cy="390" r="3.5"/><circle cx="490" cy="388" r="3.5"/>
-  </g>
-  <g fill="#3a4450">
-    <circle cx="150" cy="455" r="3.5"/><circle cx="610" cy="510" r="3.5"/>
-  </g>
-  <g fill="#b06a15">
-    <circle cx="1200" cy="190" r="3.5"/><circle cx="925" cy="365" r="3.5"/>
-    <circle cx="1010" cy="385" r="3.5"/><circle cx="1090" cy="385" r="3.5"/>
-    <circle cx="1010" cy="410" r="3.5"/><circle cx="1090" cy="410" r="3.5"/>
-  </g>
-  <g fill="#6d4fa0">
-    <circle cx="560" cy="510" r="3.5"/><circle cx="515" cy="630" r="3.5"/>
-    <circle cx="700" cy="510" r="3.5"/><circle cx="755" cy="630" r="3.5"/>
-    <circle cx="750" cy="480" r="3.5"/><circle cx="970" cy="630" r="3.5"/>
-  </g>
-
-  <!-- ============ COMPONENTS ============ -->
-
-  <!-- FM antenna -->
-  <g font-family="IBM Plex Sans, ui-sans-serif, sans-serif">
-    <rect x="1170" y="26" width="170" height="50" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="1255" y="48" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">FM Wire Antenna</text>
-    <text x="1255" y="65" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="#3f4750">~75cm, to ANT pad</text>
-  </g>
-
-  <!-- Row 1: I2C chain -->
-  <g font-family="IBM Plex Sans, ui-sans-serif, sans-serif">
-    <rect x="460" y="100" width="160" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="540" y="136" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Precision RTC</text>
-    <text x="540" y="158" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">DS3231</text>
-    <text x="540" y="176" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="#3f4750">+ CR1220 (onboard)</text>
-
-    <rect x="680" y="100" width="160" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="760" y="136" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Light Sensor</text>
-    <text x="760" y="160" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">VEML7700</text>
-
-    <rect x="900" y="100" width="160" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="980" y="130" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">7-Segment</text>
-    <text x="980" y="148" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Display</text>
-    <text x="980" y="168" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">I2C, red</text>
-
-    <rect x="1150" y="100" width="210" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="1255" y="130" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">FM/AM Radio</text>
-    <text x="1255" y="148" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Module</text>
-    <text x="1255" y="168" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">SI4730-D60-GMR</text>
-  </g>
-
-  <!-- Hub row: battery, switch, feather, amp, speaker -->
-  <g font-family="IBM Plex Sans, ui-sans-serif, sans-serif">
-    <rect x="60" y="365" width="175" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="147" y="401" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Li-Po Battery</text>
-    <text x="147" y="425" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">3.7 V single-cell</text>
-
-    <rect x="270" y="365" width="140" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="340" y="395" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">SPDT Slide</text>
-    <text x="340" y="413" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Switch</text>
-    <text x="340" y="435" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" fill="#3f4750">hard on/off</text>
-
-    <rect x="490" y="330" width="260" height="180" fill="#ffffff" stroke="#1b2430" stroke-width="2"/>
-    <text x="620" y="404" text-anchor="middle" font-size="19" font-weight="700" fill="#1b2430">ESP32-S3 Reverse</text>
-    <text x="620" y="425" text-anchor="middle" font-size="19" font-weight="700" fill="#1b2430">TFT Feather</text>
-    <text x="620" y="450" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">built-in TFT &#183; 3 buttons</text>
-    <text x="620" y="466" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">USB-C prog/charge</text>
-
-    <rect x="840" y="365" width="170" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="925" y="401" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">STEMMA Amp</text>
-    <text x="925" y="425" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">mono, class D</text>
-
-    <rect x="1090" y="365" width="150" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="1165" y="401" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Speaker</text>
-    <text x="1165" y="425" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">4 &#937;, top port</text>
-  </g>
-
-  <!-- Row 3: GPIO controls -->
-  <g font-family="IBM Plex Sans, ui-sans-serif, sans-serif">
-    <rect x="430" y="630" width="170" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="515" y="666" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Snooze Button</text>
-    <text x="515" y="690" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">panel-mount</text>
-
-    <rect x="660" y="630" width="190" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="755" y="666" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Volume Buttons</text>
-    <text x="755" y="690" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">panel-mount, Vol+ / Vol-</text>
-
-    <rect x="890" y="630" width="160" height="90" fill="#ffffff" stroke="#1b2430" stroke-width="1.5"/>
-    <text x="970" y="666" text-anchor="middle" font-size="17" font-weight="600" fill="#1b2430">Piezo Buzzer</text>
-    <text x="970" y="690" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14" fill="#3f4750">GPIO tone()</text>
-  </g>
+  <!-- Legend -->
+  <path d="M40,786 L960,786" stroke="#e2e8f0" stroke-width="2"/>
+  <path d="M40,812 L74,812" stroke="#0d9488" stroke-width="4" stroke-linecap="round"/>
+  <text x="84" y="817.5" font-size="16" fill="#475569">I2C bus</text>
+  <path d="M178.2,812 L212.2,812" stroke="#dc2626" stroke-width="4" stroke-linecap="round"/>
+  <text x="222.2" y="817.5" font-size="16" fill="#475569">Battery +</text>
+  <path d="M333.59999999999997,812 L367.59999999999997,812" stroke="#475569" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 9"/>
+  <text x="377.59999999999997" y="817.5" font-size="16" fill="#475569">Ground</text>
+  <path d="M463.19999999999993,812 L497.19999999999993,812" stroke="#d97706" stroke-width="4" stroke-linecap="round"/>
+  <text x="507.19999999999993" y="817.5" font-size="16" fill="#475569">Analog audio</text>
+  <path d="M644.3999999999999,812 L678.3999999999999,812" stroke="#7c3aed" stroke-width="4" stroke-linecap="round"/>
+  <text x="688.3999999999999" y="817.5" font-size="16" fill="#475569">GPIO</text>
+  <path d="M756.7999999999998,812 L790.7999999999998,812" stroke="#64748b" stroke-width="4" stroke-linecap="round"/>
+  <text x="800.7999999999998" y="817.5" font-size="16" fill="#475569">Antenna</text>
 </svg>
