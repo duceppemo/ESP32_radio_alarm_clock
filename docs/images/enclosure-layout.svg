@@ -1,59 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 848.4000000000001" width="1000" height="848.4000000000001" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="Where each part sits inside the enclosure, on two levels">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 968.0799999999999" width="1000" height="968.0799999999999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="Where each part sits inside the enclosure, on two levels">
 <title>Where each part sits inside the enclosure, on two levels</title>
 <defs>
   <filter id="sh" x="-5%" y="-5%" width="110%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#1f2933" flood-opacity="0.18"/></filter>
 </defs>
-<rect width="1000" height="848.4000000000001" rx="18" fill="#f6f7f9"/>
-<text x="82.39999999999998" y="44" font-size="20" font-weight="700" fill="#1f2933">Upper level</text>
-<text x="82.39999999999998" y="66" font-size="15.5" fill="#52606d">Parts screwed to the underside of the top wall, seen from above through the top.</text>
-<rect x="82.39999999999998" y="78" width="835.2" height="299.2" rx="28" fill="#d9cfb8" filter="url(#sh)"/>
-<rect x="92" y="87.6" width="816" height="280" rx="18.4" fill="#fbf8f0"/>
-<text x="500" y="397.2" font-size="14.5" fill="#7b8794" text-anchor="middle">FRONT</text>
-<rect x="102" y="208.2" width="203.2" height="91.4" rx="5" fill="#3a3f47" stroke="#111" stroke-width="2"/>
-<text x="203.6" y="250.1" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">Feather</text>
-<text x="203.6" y="269.1" font-size="16" font-weight="400" fill="#fff" text-anchor="middle">screen facing up</text>
-<rect x="308" y="199.6" width="320" height="48" rx="5" fill="#eceff1" stroke="#90a4ae" stroke-width="2"/>
-<rect x="368" y="211.6" width="24" height="24" rx="3" fill="#e67e22" stroke="#a85a12" stroke-width="1.5"/>
-<rect x="544" y="211.6" width="24" height="24" rx="3" fill="#e67e22" stroke="#a85a12" stroke-width="1.5"/>
-<text x="468" y="184.8" font-size="14.5" font-weight="700" fill="#1f2933" text-anchor="middle">Snooze carrier, 2 switches</text>
-<rect x="630" y="188.7" width="101.6" height="71.1" rx="5" fill="#e6d5ef" stroke="#8e44ad" stroke-width="2"/>
-<text x="680.8" y="220.7" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Light</text>
-<text x="680.8" y="238.7" font-size="15" font-weight="400" fill="#1f2933" text-anchor="middle">sensor</text>
-<rect x="780" y="109.6" width="56" height="194" rx="5" fill="#eceff1" stroke="#90a4ae" stroke-width="2"/>
-<rect x="796" y="237.6" width="24" height="24" rx="3" fill="#e67e22" stroke="#a85a12" stroke-width="1.5"/>
-<rect x="796" y="177.6" width="24" height="24" rx="3" fill="#e67e22" stroke="#a85a12" stroke-width="1.5"/>
-<text x="808" y="212.4" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle"></text>
-<text x="848" y="194.8" font-size="14" fill="#1f2933">Vol −</text>
-<text x="848" y="254.8" font-size="14" fill="#1f2933">Vol +</text>
-<text x="808" y="335.6" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Volume carrier, 2 switches</text>
-<line x1="808" y1="323.6" x2="808" y2="305.6" stroke="#90a4ae" stroke-width="1.5"/>
-<text x="74.4" y="259" font-size="14.5" fill="#1f2933" text-anchor="end" font-weight="700">USB-C</text>
-<text x="82.39999999999998" y="453.20000000000005" font-size="20" font-weight="700" fill="#1f2933">Lower level</text>
-<text x="82.39999999999998" y="475.20000000000005" font-size="15.5" fill="#52606d">Parts on the floor, on the front wall and on the back lid, seen from above.</text>
-<rect x="82.39999999999998" y="487.20000000000005" width="835.2" height="299.2" rx="28" fill="#d9cfb8" filter="url(#sh)"/>
-<rect x="92" y="496.8" width="816" height="280" rx="18.4" fill="#fbf8f0"/>
-<text x="500" y="806.4" font-size="14.5" fill="#7b8794" text-anchor="middle">FRONT</text>
-<rect x="108.8" y="724.4" width="478.4" height="44.4" rx="5" fill="#f8d0cb" stroke="#c0392b" stroke-width="2"/>
-<text x="348" y="752" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">7-segment display, behind the front pane</text>
-<rect x="612" y="696.8" width="280" height="68" rx="5" fill="#d3dbe6" stroke="#2c3e50" stroke-width="2"/>
-<text x="752" y="736.6" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle">Speaker</text>
-<rect x="341.2" y="548.8" width="248" height="148" rx="5" fill="#e1e5e8" stroke="#7f8c8d" stroke-width="2"/>
-<text x="465.2" y="619.1" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle">Battery</text>
-<text x="465.2" y="638.1" font-size="16" font-weight="400" fill="#1f2933" text-anchor="middle">between two rails</text>
-<rect x="180" y="563.2" width="71.1" height="101.6" rx="5" fill="#cfe3f5" stroke="#2980b9" stroke-width="2"/>
-<text x="215.6" y="619.8" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle">RTC</text>
-<rect x="692" y="563.2" width="71.1" height="101.6" rx="5" fill="#cdeedb" stroke="#27ae60" stroke-width="2"/>
-<text x="727.6" y="619.8" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle">Amp</text>
-<rect x="648" y="496.8" width="88" height="32" rx="5" fill="#cdebe5" stroke="#16a085" stroke-width="2"/>
-<text x="692" y="518.6" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle"></text>
-<text x="746" y="518.4" font-size="14" font-weight="700" fill="#1f2933">Radio, on the lid</text>
-<circle cx="572" cy="492" r="5" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1.5"/>
-<text x="572" y="520.8" font-size="14" fill="#1f2933" text-anchor="middle">antenna hole</text>
-<text x="332" y="520.8" font-size="14" fill="#1f2933" text-anchor="middle">buzzer port</text>
-<circle cx="312" cy="492" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/><circle cx="322" cy="492" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/><circle cx="332" cy="492" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/><circle cx="342" cy="492" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/><circle cx="352" cy="492" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/>
-<rect x="79.4" y="568.8" width="15.6" height="32" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1.5"/>
-<text x="72.4" y="572.8" font-size="14.5" fill="#1f2933" text-anchor="end" font-weight="700">Battery</text>
-<text x="72.4" y="590.8" font-size="14.5" fill="#1f2933" text-anchor="end" font-weight="700">switch</text>
-<text x="500" y="830.4" font-size="14.5" fill="#52606d" text-anchor="middle">Orange squares are the 6 × 6 mm tactile switches. Positions are to scale; the case is 209 mm wide.</text>
+<rect width="1000" height="968.0799999999999" rx="18" fill="#f6f7f9"/>
+<text x="85.27999999999997" y="44" font-size="20" font-weight="700" fill="#1f2933">Upper level</text>
+<text x="85.27999999999997" y="66" font-size="15.5" fill="#52606d">Parts screwed to the underside of the top wall, seen from above through the top.</text>
+<rect x="85.27999999999997" y="78" width="829.4" height="359" rx="33.6" fill="#d9cfb8" filter="url(#sh)"/>
+<rect x="96.8" y="89.5" width="806.4" height="336" rx="22.08" fill="#fbf8f0"/>
+<text x="500" y="457" font-size="14.5" fill="#7b8794" text-anchor="middle">FRONT</text>
+<rect x="108.8" y="191" width="243.8" height="109.7" rx="5" fill="#3a3f47" stroke="#111" stroke-width="2"/>
+<text x="230.7" y="242.1" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">Feather</text>
+<text x="230.7" y="261.1" font-size="16" font-weight="400" fill="#fff" text-anchor="middle">screen facing up</text>
+<rect x="360.8" y="214.3" width="384" height="57.6" rx="5" fill="#eceff1" stroke="#90a4ae" stroke-width="2"/>
+<rect x="432.8" y="228.7" width="28.8" height="28.8" rx="3" fill="#e67e22" stroke="#a85a12" stroke-width="1.5"/>
+<rect x="644" y="228.7" width="28.8" height="28.8" rx="3" fill="#e67e22" stroke="#a85a12" stroke-width="1.5"/>
+<text x="552.8" y="195.5" font-size="14.5" font-weight="700" fill="#1f2933" text-anchor="middle">Snooze carrier, 2 switches</text>
+<rect x="491.8" y="330.9" width="121.9" height="85.3" rx="5" fill="#e6d5ef" stroke="#8e44ad" stroke-width="2"/>
+<text x="552.8" y="369.9" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Light</text>
+<text x="552.8" y="387.9" font-size="15" font-weight="400" fill="#1f2933" text-anchor="middle">sensor</text>
+<rect x="778.4" y="115.9" width="67.2" height="232.8" rx="5" fill="#eceff1" stroke="#90a4ae" stroke-width="2"/>
+<rect x="797.6" y="269.5" width="28.8" height="28.8" rx="3" fill="#e67e22" stroke="#a85a12" stroke-width="1.5"/>
+<rect x="797.6" y="197.5" width="28.8" height="28.8" rx="3" fill="#e67e22" stroke="#a85a12" stroke-width="1.5"/>
+<text x="812" y="238.1" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle"></text>
+<text x="855.2" y="218.2" font-size="14" fill="#1f2933">Vol −</text>
+<text x="855.2" y="290.2" font-size="14" fill="#1f2933">Vol +</text>
+<text x="797.6" y="387.1" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Volume carrier, 2 switches</text>
+<line x1="812" y1="372.7" x2="812" y2="351.1" stroke="#90a4ae" stroke-width="1.5"/>
+<text x="77.3" y="251" font-size="14.5" fill="#1f2933" text-anchor="end" font-weight="700">USB-C</text>
+<text x="85.27999999999997" y="513.04" font-size="20" font-weight="700" fill="#1f2933">Lower level</text>
+<text x="85.27999999999997" y="535.04" font-size="15.5" fill="#52606d">Parts on the floor, on the front wall and on the back lid, seen from above.</text>
+<rect x="85.27999999999997" y="547.04" width="829.4" height="359" rx="33.6" fill="#d9cfb8" filter="url(#sh)"/>
+<rect x="96.8" y="558.6" width="806.4" height="336" rx="22.08" fill="#fbf8f0"/>
+<text x="500" y="926.1" font-size="14.5" fill="#7b8794" text-anchor="middle">FRONT</text>
+<rect x="311.4" y="831.7" width="574.1" height="53.3" rx="5" fill="#f8d0cb" stroke="#c0392b" stroke-width="2"/>
+<text x="598.4" y="863.7" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">7-segment display, behind the front pane</text>
+<rect x="140" y="798.6" width="144" height="81.6" rx="5" fill="#d3dbe6" stroke="#2c3e50" stroke-width="2"/>
+<text x="212" y="835.6" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle">Speaker</text>
+<text x="212" y="854.6" font-size="16" font-weight="400" fill="#1f2933" text-anchor="middle">on end</text>
+<rect x="395.8" y="621" width="297.6" height="177.6" rx="5" fill="#e1e5e8" stroke="#7f8c8d" stroke-width="2"/>
+<text x="544.6" y="706" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle">Battery</text>
+<text x="544.6" y="725" font-size="16" font-weight="400" fill="#1f2933" text-anchor="middle">between two rails</text>
+<rect x="202.4" y="638.2" width="85.3" height="121.9" rx="5" fill="#cfe3f5" stroke="#2980b9" stroke-width="2"/>
+<text x="245.1" y="705" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle">RTC</text>
+<rect x="749.6" y="638.2" width="85.3" height="121.9" rx="5" fill="#cdeedb" stroke="#27ae60" stroke-width="2"/>
+<text x="792.3" y="705" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle">Amp</text>
+<rect x="716" y="558.6" width="105.6" height="38.4" rx="5" fill="#cdebe5" stroke="#16a085" stroke-width="2"/>
+<text x="768.8" y="583.5" font-size="16" font-weight="700" fill="#1f2933" text-anchor="middle"></text>
+<text x="768.8" y="622.9" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Radio, on the lid</text>
+<circle cx="576.8" cy="552.8" r="5" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1.5"/>
+<text x="576.8" y="587.4" font-size="14" fill="#1f2933" text-anchor="middle">antenna hole</text>
+<text x="384.8" y="587.4" font-size="14" fill="#1f2933" text-anchor="middle">buzzer port</text>
+<circle cx="360.8" cy="552.8" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/><circle cx="372.8" cy="552.8" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/><circle cx="384.8" cy="552.8" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/><circle cx="396.8" cy="552.8" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/><circle cx="408.8" cy="552.8" r="2.6" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1"/>
+<rect x="82.3" y="645" width="17.5" height="38.4" fill="#fbf8f0" stroke="#6b5f4b" stroke-width="1.5"/>
+<text x="75.3" y="649.8" font-size="14.5" fill="#1f2933" text-anchor="end" font-weight="700">Battery</text>
+<text x="75.3" y="667.8" font-size="14.5" fill="#1f2933" text-anchor="end" font-weight="700">switch</text>
+<text x="500" y="950.1" font-size="14.5" fill="#52606d" text-anchor="middle">Orange squares are the 6 × 6 mm tactile switches. Positions are to scale; the case is 173 mm wide.</text>
 
 </svg>

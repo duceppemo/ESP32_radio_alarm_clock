@@ -3,9 +3,9 @@
 // Z = height. Feature positions below are in "interior" coordinates, measured
 // from the inside left / front / floor surfaces.
 //
-// Layout: 7-segment display and speaker grille side by side on the front;
-// TFT, snooze bar and volume keys on top; USB-C and the battery switch on the
-// left; a plain screwed-on back.
+// Layout: speaker grille (speaker standing on end) and 7-segment display side
+// by side on the front; TFT, snooze bar and volume keys on top; USB-C and the
+// battery switch on the left; a plain screwed-on back.
 //
 // Values marked MEASURE are guesses for parts with no published drawing or no
 // chosen part number. Check them with calipers before printing the full body.
@@ -16,9 +16,9 @@ $fn = 48;
 // ---- Shell ---------------------------------------------------------------
 wall = 2.4;
 lid_t = 2.4;
-in_w = 204;
+in_w = 168;
 in_d = 70;
-in_h = 54;
+in_h = 72;
 corner_r = 7;
 edge_c = 1.5; // chamfer around the front face
 fit = 0.25;   // clearance between lid and body
@@ -33,7 +33,7 @@ out_d = wall + in_d + lid_t;
 // they cover.
 lens_t = 2.0; // MEASURE: sheet thickness
 
-// ---- 7-segment display, Adafruit 1270 (front wall, left) --------------------
+// ---- 7-segment display, Adafruit 1270 (front wall, right) -------------------
 // PCB 119.63 x 50.8, four 2.0 mm holes on 112.776 x 45.72 (from the board file).
 seg_pcb = [119.634, 50.8, 1.6];
 seg_holes = [112.776, 45.72];
@@ -42,17 +42,19 @@ seg_block_t = 9.5;         // MEASURE: LED block height above the PCB
 seg_open = [118, 38];      // MEASURE: opening; must clear the lit digits
 seg_boss_d = 5;
 seg_pilot = 1.7;           // M2 self-tapping
-seg_c = [64, in_h / 2];
+seg_c = [104.5, in_h / 2];
 seg_lens = [seg_block.x + 2, seg_open.y + 3.6];
 seg_standoff = lens_t + seg_block_t; // LED face rests on the pane
 
-// ---- Speaker, Adafruit 3351 (front wall, right) ------------------------------
-sp = [70, 30, 17];
-sp_c = [165, in_h / 2];
-sp_holes = [63, 24];
+// ---- Speaker, Adafruit 3351 (front wall, left, standing on end) --------------
+// Its screws are driven from the back, so it sits far enough from the left
+// wall for a screwdriver to pass the lid posts.
+sp = [30, 70, 17]; // width, height, depth
+sp_c = [24, in_h / 2];
+sp_holes = [24, 63];
 sp_pilot = 2.6;  // M3 self-tapping
 sp_pad_t = 3;    // extra wall behind the grille, for the screws to bite into
-grille = [17, 7]; // columns, rows
+grille = [7, 17]; // columns, rows
 grille_pitch = 3.5;
 grille_d = 2.2;
 
@@ -60,7 +62,7 @@ grille_d = 2.2;
 // All positions from the board file; origin at the USB-end corner.
 f_pcb = [50.8, 22.86, 1.6];
 f_usb_gap = 2.5; // USB edge of the PCB to the inside of the left wall
-f_y0 = 17;       // front edge of the PCB
+f_y0 = 26;       // front edge of the PCB; its bosses must clear the speaker below
 f_disp_t = 1.9;  // display module height above the PCB
 f_gap = f_disp_t + lens_t + 0.3; // PCB display face to the inside of the top wall
 f_holes = [[2.54, 2.54], [2.54, 20.32], [48.26, 1.8415], [48.26, 20.955]];
@@ -96,10 +98,10 @@ cap_fl_t = 1.2;
 cap_proud = 1.0;  // how far a cap stands above the top surface
 cap_clear = 0.3;
 cap_r = 2;
-snooze_c = [94, 36];
+snooze_c = [95, 38];
 snooze_open = [64, 30];
 snooze_sw_dx = 22;       // the two switches, either side of centre
-vol_c = [179, 37];
+vol_c = [149, 37];
 vol_open = [22, 11];
 vol_dy = 7.5;            // key centres, either side of vol_c (rear = down)
 carrier_t = 1.6;
@@ -111,9 +113,9 @@ snooze_boss_dx = snooze_open.x / 2 + cap_fl + 3;
 // along the top wall and must stop short of the rear key's flange.
 vol_boss_y = [19.5, 61];
 
-// ---- Light sensor, Adafruit 4162 (top wall) ---------------------------------
+// ---- Light sensor, Adafruit 4162 (top wall, in front of the snooze bar) ------
 veml_pcb = [25.4, 17.78, 1.6];
-veml_sensor = [147.2, 31]; // light hole position
+veml_sensor = [95, 6];     // light hole position
 veml_gap = 3.2;
 veml_c = [veml_sensor.x, veml_sensor.y + 4.826];
 veml_hole_pitch = [20.32, 12.7];
@@ -126,7 +128,7 @@ bat_x0 = 62;
 rail_t = 1.6;
 rail_h = 6;
 amp_pcb = [17.78, 25.4, 1.6]; // as mounted: long axis front to back
-amp0 = [150, 28];
+amp0 = [136, 28];
 amp_h = 3;
 rtc_pcb = [17.78, 25.4, 1.6];
 rtc0 = [22, 28];
@@ -142,13 +144,13 @@ sw_c = [48, 16];  // Y, Z
 
 // ---- Lid: radio module, antenna, buzzer --------------------------------------
 post = 8;
-post_y0 = 48;
+post_y0 = 54; // behind the Feather
 post_taper = 10;
 lid_pilot = 2.6;  // M3 self-tapping
 lid_screw_d = 3.4;
 radio = [22, 30]; // MEASURE: radio module width x height
-radio_c = [150, 27];
-ant_c = [120, 46];
+radio_c = [140, 27];
+ant_c = [100, 46];
 ant_d = 3;
 buzz_c = [60, 27];
 

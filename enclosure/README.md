@@ -1,13 +1,13 @@
 # Enclosure
 
-A parametric OpenSCAD draft, 209 × 75 × 59 mm, shaped after the concept render: clock display and speaker on the front, a wide snooze bar on top. It has not been printed yet; treat it as a fit check.
+A parametric OpenSCAD draft, 173 × 75 × 77 mm, loosely after the concept render: speaker and clock display on the front, a wide snooze bar on top. The speaker stands on end, which keeps the case narrow. It has not been printed yet; treat it as a fit check.
 
 ![Enclosure preview](preview.png)
 
 | Face | What is there |
 | --- | --- |
-| Front | 7-segment display behind a tinted pane, speaker grille |
-| Top | Feather TFT behind a tinted pane, caps for D0/D1/D2, reset pinhole, snooze bar, light-sensor hole, volume keys |
+| Front | Speaker grille, 7-segment display behind a tinted pane |
+| Top | Feather TFT behind a tinted pane, caps for D0/D1/D2, reset pinhole, snooze bar, volume keys, light-sensor hole |
 | Left | USB-C, battery switch |
 | Back (lid) | Radio module, antenna exit, buzzer port |
 | Floor | Battery bay, amp, RTC, four foot recesses |
@@ -24,7 +24,7 @@ Step-by-step assembly is in the [assembly manual](../docs/assembly-manual.md).
 | `lid` | Outer face down | Back panel |
 | `small_parts` | As exported | Snooze bar, two volume keys, three menu-button caps, two switch carriers |
 
-Print the two test pieces first. The body needs a bed at least 210 mm wide. Ready-made files are in [stl/](stl/); to regenerate one:
+Print the two test pieces first. The body needs a bed at least 175 mm wide. Ready-made files are in [stl/](stl/); to regenerate one:
 
 ```powershell
 & "C:\Program Files\OpenSCAD\openscad.com" -o stl/body.stl --export-format binstl -D 'part=\"body\"' alarm_clock_enclosure.scad
@@ -32,22 +32,9 @@ Print the two test pieces first. The body needs a bed at least 210 mm wide. Read
 
 ## Parts to add
 
-| Part | Qty | Notes |
-| --- | --- | --- |
-| Tinted acrylic or polycarbonate sheet, 2 mm | 1 | Cut two panes: 123 × 41.6 mm (front) and 28.2 × 18.4 mm (TFT) |
-| Tactile switch, 6 × 6 mm, through-hole, about 5 mm tall | 4 | Two under the snooze bar, wired in parallel; one under each volume key. They replace the three panel-mount buttons |
-| Stick-on rubber foot, 10 mm | 4 | |
+Two tinted panes, four tactile switches, screws and feet. Quantities, sizes and DigiKey links are in the [enclosure section of the bill of materials](../docs/hardware.md#enclosure).
 
 The panes sit behind their openings and are held by the display they cover. No glue is needed.
-
-## Fasteners
-
-| Screw | Qty | Where |
-| --- | --- | --- |
-| M2 × 6 self-tapping | 16 | 7-segment display, Feather, light sensor, switch carriers |
-| M2.5 × 5 self-tapping | 4 | Amp, RTC |
-| M3 × 10 self-tapping | 4 | Lid |
-| M3 × 6 self-tapping | 4 | Speaker; no more than 4.5 mm may enter the wall |
 
 ## Measure before printing the body
 
@@ -67,7 +54,8 @@ These are guesses, set at the top of `alarm_clock_enclosure.scad`. Everything el
 ## Open points
 
 - The TFT is at the left end of the top, not the centre as in the render, so the Feather's USB-C reaches the left wall without an extension cable.
-- Screws into the top wall and the floor are driven from the back opening, with 54 mm of headroom. Use a stubby or right-angle driver.
+- The speaker is on the left of the front, the mirror image of the render. It reaches the top wall, and the Feather is the only top-wall part that fits behind it.
+- Screws into the top wall and the floor are driven from the back opening, with 72 mm of headroom. Use a stubby or right-angle driver.
 - The snooze opening prints as a 64 mm bridge.
 - No mount yet for the buzzer or the mute transistor, and the slide switch has no screw holes.
 - Cable lengths inside the case are unchecked.
