@@ -88,14 +88,28 @@ const char *dayOfWeekName(uint8_t dow) {
 
 constexpr uint8_t kHomeMenuItems = 5;  // AlarmList, Radio, WifiInfo, SetTime, Timezone
 
-// Dim gray for de-emphasized text (unselected menu items, "no radio" etc.) --
-// not one of Adafruit_ST77xx's named colors, so computed directly (RGB565,
-// ~mid-gray).
+// Dim gray for de-emphasized text (unselected menu items, footer hints,
+// placeholders) -- not one of Adafruit_ST77xx's named colors, so computed
+// directly (RGB565, ~mid-gray).
 constexpr uint16_t kDimGray = 0x8410;
-// Soft sky-blue accent, used sparingly (currently just the Home date line)
-// to give the screen a second focal color beyond white/dim-gray plus the
-// functional red/orange/green already used for alerts and status.
-constexpr uint16_t kAccentBlue = 0x5C3F;
+
+// Size-2 classic-font text is 12px per character, so this many fit across
+// the 240px screen.
+constexpr size_t kSize2CharsPerLine = 20;
+
+// FNV-1a, for render()'s "has anything on this screen changed" check.
+struct Hasher {
+  uint32_t h = 2166136261u;
+  void add(uint32_t v) {
+    for (uint8_t i = 0; i < 4; i++) {
+      h = (h ^ (v & 0xFF)) * 16777619u;
+      v >>= 8;
+    }
+  }
+  void add(const char *s) {
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+  }
+};
 
 // App-icon badge background colors for Home's bottom nav row, chosen to
 // echo (not match pixel-for-pixel) the iOS system colors for the app each
@@ -187,11 +201,24 @@ void MenuSystem::update(const DateTime &now, const String &wifiStatusLine, bool 
   // and hold backing out -- until they found their own way back. Any
   // in-progress edit (AlarmEdit, SetTime) is discarded, same as its own
   // hold-to-cancel would.
-  if (alarms_.state() == AlarmState::Ringing && screen_ != MenuScreen::Home) {
+  // The Timezone screen is the exception: a zone already picked there is
+  // kept, same as backing out of it would.
+  bool ringing = alarms_.state() == AlarmState::Ringing;
+  if (ringing && screen_ != MenuScreen::Home) {
+    if (screen_ == MenuScreen::Timezone) commitTimezone();
     screen_ = MenuScreen::Home;
     cursor_ = 0;
     dirty_ = true;
   }
+  // A Select press already under way when the ring starts was aimed at
+  // whatever was on screen before -- typically the hold that backs out of a
+  // screen. Carried over, that same hold dismissed the alarm the moment it
+  // appeared, and a tap straddling the ring start snoozed it. Only a press
+  // that begins after the ALARM screen is up counts.
+  if (ringing && !wasRinging_ && (select_.isDown() || select_.justReleased())) {
+    swallowSelectPress_ = true;
+  }
+  wasRinging_ = ringing;
 
   handleInput(now);
   render(now, wifiStatusLine);
@@ -201,6 +228,12 @@ void MenuSystem::handleInput(const DateTime &now) {
   if (select_.justPressed()) {
     selectPressedAtMs_ = millis();
     longPressFired_ = false;
+  }
+  if (swallowSelectPress_) {
+    // Same latch a fired long press uses: nothing more happens until the
+    // button has been released and pressed again.
+    swallowSelectPress_ = false;
+    longPressFired_ = true;
   }
 
   bool longPress = false;
@@ -299,10 +332,13 @@ void MenuSystem::handleInput(const DateTime &now) {
             editingDay_ = now.day();
             editingHour_ = now.hour();
             editingMinute_ = now.minute();
+            editedDate_ = false;
+            editedTime_ = false;
             editField_ = 0;
             screen_ = MenuScreen::SetTime;
             break;
           case 4:
+            editingTimezone_ = timezone_.index();
             screen_ = MenuScreen::Timezone;
             break;
         }
@@ -400,9 +436,11 @@ void MenuSystem::handleInput(const DateTime &now) {
         switch (editField_) {
           case 0:
             editingYear_ = cycleYear(editingYear_, dir);
+            editedDate_ = true;
             break;
           case 1:
             editingMonth_ = (uint8_t)(((editingMonth_ - 1 + 12 + dir) % 12) + 1);
+            editedDate_ = true;
             break;
           case 2: {
             // Regression: this used to cycle mod a fixed 31 regardless of
@@ -415,18 +453,21 @@ void MenuSystem::handleInput(const DateTime &now) {
             uint8_t maxDayThisMonth = daysInMonth(editingYear_, editingMonth_);
             editingDay_ =
                 (uint8_t)(((editingDay_ - 1 + maxDayThisMonth + dir) % maxDayThisMonth) + 1);
+            editedDate_ = true;
             break;
           }
           case 3:
             editingHour_ = (editingHour_ + 24 + dir) % 24;
+            editedTime_ = true;
             break;
           case 4:
             editingMinute_ = (editingMinute_ + 60 + dir) % 60;
+            editedTime_ = true;
             break;
           case 5:
             // A toggle on the auto-repeat schedule flipped back and forth
             // ~4x/s (each an NVS write) for as long as the button was held
-            // -- tap only, like the Enabled toggle on AlarmEdit ought to be.
+            // -- tap only, same as the Enabled toggle on AlarmEdit.
             if (upTap || downTap) timeFormat_.toggle();
             break;
           case 6:
@@ -434,8 +475,8 @@ void MenuSystem::handleInput(const DateTime &now) {
               // Actual sync happens in main.cpp's loop() -- MenuSystem has
               // no reference to WebDashboard, so this just raises a flag
               // it polls (see consumeNtpSyncRequest()). Jumping back to
-              // Home gives visible feedback once it lands: the live clock
-              // updates.
+              // Home gives visible feedback once it lands: the clock there
+              // redraws as soon as the time it shows changes.
               ntpSyncRequested_ = true;
               screen_ = MenuScreen::Home;
             }
@@ -449,9 +490,19 @@ void MenuSystem::handleInput(const DateTime &now) {
       }
       if (shortPress) {
         if (editField_ == 7) {
-          if (rtc_ && rtcAvailable_) {
-            rtc_->adjust(DateTime(editingYear_, editingMonth_, editingDay_, editingHour_,
-                                  editingMinute_, 0));
+          // Only what was actually changed gets written. Save used to write
+          // back every value captured when the screen was opened, with the
+          // seconds zeroed -- so opening it to flip Format (or fix the
+          // date) and tapping through to Save set the clock back by however
+          // long that had taken. Untouched halves come from the live time.
+          if (rtc_ && rtcAvailable_ && (editedDate_ || editedTime_)) {
+            uint16_t year = editedDate_ ? editingYear_ : now.year();
+            uint8_t month = editedDate_ ? editingMonth_ : now.month();
+            uint8_t day = editedDate_ ? editingDay_ : now.day();
+            uint8_t hour = editedTime_ ? editingHour_ : now.hour();
+            uint8_t minute = editedTime_ ? editingMinute_ : now.minute();
+            uint8_t second = editedTime_ ? 0 : now.second();
+            rtc_->adjust(DateTime(year, month, day, hour, minute, second));
           }
           screen_ = MenuScreen::Home;
         } else {
@@ -465,76 +516,107 @@ void MenuSystem::handleInput(const DateTime &now) {
     }
 
     case MenuScreen::Timezone: {
-      if (upRepeat) timezone_.next();
-      if (downRepeat) timezone_.previous();
-      if (longPress) screen_ = MenuScreen::Home;
+      // Cycles a working copy; the choice is stored (and applied) once, on
+      // leaving the screen. Storing on every step meant a flash write every
+      // 150ms for as long as the button was held.
+      uint8_t n = TimezoneStore::count();
+      if (upRepeat) editingTimezone_ = (editingTimezone_ + 1) % n;
+      if (downRepeat) editingTimezone_ = (editingTimezone_ + n - 1) % n;
+      if (longPress) {
+        commitTimezone();
+        screen_ = MenuScreen::Home;
+      }
       break;
     }
   }
 }
 
+void MenuSystem::commitTimezone() {
+  if (editingTimezone_ == timezone_.index()) return;
+  timezone_.setIndex(editingTimezone_);
+  // Storing the index doesn't by itself change what time the clock shows:
+  // the zone's rule has to be handed to libc and the RTC re-checked against
+  // NTP, which is WebDashboard's job -- same request Sync Now raises.
+  // Without it a zone picked here did nothing until the next reboot.
+  ntpSyncRequested_ = true;
+}
+
+uint32_t MenuSystem::renderSignature(const DateTime &now, const String &wifiStatusLine) const {
+  Hasher sig;
+  sig.add((uint32_t)screen_);
+  sig.add((uint32_t)alarms_.state());
+  sig.add(alarms_.ringSerial());
+  sig.add(timeFormat_.is24Hour());
+  switch (screen_) {
+    case MenuScreen::Home: {
+      if (alarms_.state() == AlarmState::Ringing) break;  // ALARM screen: nothing else on it
+      // The whole minute count, not just minute-of-hour: the clock also
+      // has to redraw when the hour or date changes under it (Set Time, a
+      // timezone change, DST) while the minute stays the same.
+      sig.add((uint32_t)(now.unixtime() / 60));
+      sig.add(wifiOnline_);
+      for (uint8_t i = 0; i < AlarmClock::count(); i++) sig.add(alarms_.alarm(i).enabled);
+      break;
+    }
+    case MenuScreen::AlarmList:
+      // Alarms can be edited from the dashboard while this is on screen.
+      for (uint8_t i = 0; i < AlarmClock::count(); i++) {
+        const Alarm &a = alarms_.alarm(i);
+        sig.add(((uint32_t)a.hour << 24) | ((uint32_t)a.minute << 16) |
+                ((uint32_t)a.daysMask << 8) | (a.enabled ? 1u : 0u));
+      }
+      break;
+    case MenuScreen::Radio:
+      if (!radio_.available()) break;
+      // Volume Up/Down and the snooze button's sleep-timer toggle are read
+      // directly in main.cpp's loop(), never through handleInput() -- so
+      // they never set dirty_. All plain member/millis() reads, not I2C, so
+      // checking them every fast-path tick is free.
+      sig.add(radio_.volume());
+      sig.add(radio_.muted());
+      sig.add(radio_.sleepTimerRemainingMinutes());
+      sig.add(radio_.seeking());
+      break;
+    case MenuScreen::WifiInfo:
+      sig.add(wifiStatusLine.c_str());  // e.g. the station link coming up
+      break;
+    case MenuScreen::SetTime:
+      sig.add(wifiOnline_);  // greys out Sync Now
+      break;
+    case MenuScreen::AlarmEdit:
+    case MenuScreen::Timezone:
+      break;
+  }
+  return sig.h;
+}
+
 void MenuSystem::render(const DateTime &now, const String &wifiStatusLine) {
-  // Home's lock-screen-style clock only shows H:MM (no seconds), so it only
-  // needs to redraw once a minute rather than every tick. Snoozed now uses
-  // this same lock-screen layout (see renderHome()), so it gets the same
-  // treatment; Ringing still fully redraws on every dirty_ instead (its
-  // "Ringing"/hint text is static, so per-minute ticking buys it nothing).
-  static uint32_t lastClockRedrawMin = 61;
-  bool isHomeClock = screen_ == MenuScreen::Home && alarms_.state() != AlarmState::Ringing;
+  // A frame is drawn when a button did something (dirty_), or when
+  // anything the current screen shows has changed on its own -- the clock
+  // reaching a new minute, an alarm starting to ring or being dismissed
+  // from the dashboard, a volume button, the WiFi link coming up.
+  // renderSignature() folds all of that into one number to compare. Home's
+  // clock only shows H:MM, so in practice it redraws once a minute.
+  // (Battery level is not in there -- reading it is an I2C query -- so the
+  // battery icon is refreshed along with the clock.)
+  uint32_t signature = renderSignature(now, wifiStatusLine);
 
-  // Volume Up/Down and the snooze button's sleep-timer toggle are read
-  // directly in main.cpp's loop(), never through handleInput() -- so they
-  // never set dirty_. Without this, the Radio screen's Vol/Sleep lines
-  // would freeze on whatever they last drew even though the hardware
-  // (speaker, sleep timer) keeps responding for real. All three reads here
-  // are plain member/millis() reads, not I2C, so polling them every fast-
-  // path tick is free.
-  static uint8_t lastRadioVolume = 0;
-  static bool lastRadioMuted = false;
-  static uint16_t lastRadioSleepMinutes = 0;
-  static bool lastRadioSeeking = false;
-  bool isRadioScreen = screen_ == MenuScreen::Radio && radio_.available();
-  bool radioLive = isRadioScreen && (radio_.volume() != lastRadioVolume ||
-                                      radio_.muted() != lastRadioMuted ||
-                                      radio_.sleepTimerRemainingMinutes() != lastRadioSleepMinutes ||
-                                      radio_.seeking() != lastRadioSeeking);
-
-  // Sig/SNR are real I2C queries (RadioTuner::rssi()/snr()), unlike the
-  // four above -- polling them every fast-path tick would hammer the bus
-  // for no visible benefit, but only refreshing them when something else
-  // also changed left them looking frozen between button presses. A plain
-  // timer, independent of any button, is what makes them read live. The
-  // same timer redraws the sweeping frequency during a seek (renderRadio()
-  // shows "Seeking..." in place of Sig/SNR then, so no signal query).
-  static uint32_t lastRadioSignalRefreshMs = 0;
+  // Sig/SNR are real I2C queries (RadioTuner::rssi()/snr()) -- polling
+  // them every fast-path tick would hammer the bus for no visible benefit,
+  // but only refreshing them when something else also changed left them
+  // looking frozen between button presses. A plain timer, independent of
+  // any button, is what makes them read live. The same timer redraws the
+  // sweeping frequency during a seek (renderRadio() shows "Seeking..." in
+  // place of Sig/SNR then, so no signal query).
   constexpr uint32_t kRadioSignalRefreshMs = 500;
-  bool radioSignalDue = isRadioScreen && millis() - lastRadioSignalRefreshMs >= kRadioSignalRefreshMs;
+  bool isRadioScreen = screen_ == MenuScreen::Radio && radio_.available();
+  bool radioSignalDue =
+      isRadioScreen && millis() - lastRadioSignalRefreshMs_ >= kRadioSignalRefreshMs;
 
-  // An alarm starting to ring (or a snooze expiring and re-ringing, or a
-  // dashboard/fast-path dismiss) doesn't come through handleInput() at
-  // all, so nothing else here would ever set dirty_ for it -- an alarm
-  // firing with no button pressed used to just silently never draw the
-  // "ALARM"/Ringing screen (or update Home's status icon back after a
-  // snooze/dismiss) until the next button press happened to redraw
-  // something else first. Same "external state that can change on its
-  // own" treatment as radioLive/radioSignalDue above.
-  static AlarmState lastAlarmState = AlarmState::Idle;
-  bool alarmStateChanged = alarms_.state() != lastAlarmState;
-
-  if (!dirty_ && !(isHomeClock && now.minute() != lastClockRedrawMin) && !radioLive &&
-      !radioSignalDue && !alarmStateChanged) {
-    return;
-  }
+  if (!dirty_ && signature == lastRenderSignature_ && !radioSignalDue) return;
   dirty_ = false;
-  lastClockRedrawMin = now.minute();
-  lastAlarmState = alarms_.state();
-  if (isRadioScreen) {
-    lastRadioVolume = radio_.volume();
-    lastRadioMuted = radio_.muted();
-    lastRadioSleepMinutes = radio_.sleepTimerRemainingMinutes();
-    lastRadioSeeking = radio_.seeking();
-  }
-  if (radioSignalDue) lastRadioSignalRefreshMs = millis();
+  lastRenderSignature_ = signature;
+  if (radioSignalDue) lastRadioSignalRefreshMs_ = millis();
 
   canvas_.fillScreen(ST77XX_BLACK);
   canvas_.setCursor(0, 0);
@@ -694,7 +776,13 @@ void MenuSystem::renderHome(const DateTime &now) {
     if (alarms_.ringingAlarmIndex() >= 0) {
       const Alarm &a = alarms_.alarm(alarms_.ringingAlarmIndex());
       canvas_.setCursor(0, 26);
-      canvas_.printf("%02d:%02d", a.hour, a.minute);
+      if (timeFormat_.is24Hour()) {
+        canvas_.printf("%02d:%02d", a.hour, a.minute);
+      } else {
+        uint8_t h12 = a.hour % 12;
+        if (h12 == 0) h12 = 12;
+        canvas_.printf("%d:%02d %s", h12, a.minute, a.hour >= 12 ? "PM" : "AM");
+      }
     }
 
     canvas_.setTextColor(ST77XX_ORANGE);
@@ -708,9 +796,9 @@ void MenuSystem::renderHome(const DateTime &now) {
   // iOS-lock-screen-style layout: status icons top-right (no carrier/signal
   // area -- nothing on this device maps to that), centered date, big clock,
   // and a bottom row of app-icon-style badges instead of plain nav text.
-  // Traded away versus the old layout: the inline "No radio"/sleep-timer/
-  // battery-percent text rows are gone -- battery now only shows via the
-  // status-bar icon, and there's no at-a-glance radio/sleep-timer detail
+  // Traded away versus the old layout: the inline "No radio"/sleep-timer
+  // text rows are gone -- battery shows as the status-bar icon with its
+  // percent beside it, and there's no at-a-glance radio/sleep-timer detail
   // anymore (only on their own screens); "Alarms set" got its own status-bar
   // icon back (below) after that gap was reported in practice.
   bool anyAlarmEnabled = false;
@@ -892,7 +980,7 @@ void MenuSystem::renderAlarmEdit() {
     }
   }
 
-  printHint(0, 122, "tap:next hold:cancel");
+  printHint(0, 118, "tap:next hold:cancel");
 }
 
 void MenuSystem::renderRadio() {
@@ -926,8 +1014,8 @@ void MenuSystem::renderRadio() {
     printBold(0, y, "Seeking...");
   } else {
     char sigBuf[20];
-    // SNR alongside RSSI (not just "Sig") since the SI4735's seek hardware
-    // gates on both together -- seeing real numbers here is how
+    // SNR alongside RSSI (not just "Sig") since RadioTuner's seek gates on
+    // both together -- seeing real numbers here is how
     // SeekRssiThreshold/SeekSnrThreshold in Config.h should actually get
     // tuned, rather than guessed again.
     snprintf(sigBuf, sizeof(sigBuf), "Sig %u SNR %u", radio_.rssi(), radio_.snr());
@@ -977,22 +1065,29 @@ void MenuSystem::renderWifiInfo(const String &wifiStatusLine) {
   // using printBold's double-draw here (unlike the other screens) -- on a
   // glyph that's mostly a single stroke, like the "1" an IP address often
   // starts with, the 1px offset reads as a stray mark rather than a
-  // heavier weight. A pathological 32-char SSID can still run past the
-  // right edge (Adafruit_GFX just clips it, no crash), but real-world
-  // SSIDs/IPs/hostnames/credentials are short enough to fit.
-  canvas_.setTextSize(2);
+  // heavier weight.
+  //
+  // Only 20 characters fit across at size 2, and "STA: " plus an SSID of 16
+  // or more is longer than that. Adafruit_GFX wraps by default, which put
+  // the tail of such a line on top of the line below it -- so wrapping is
+  // off here, and a line that doesn't fit is drawn at size 1 (40 across,
+  // enough for the longest SSID) instead.
+  canvas_.setTextWrap(false);
   canvas_.setTextColor(ST77XX_WHITE);
   int16_t y = 22;
   size_t start = 0;
   while (start <= wifiStatusLine.length()) {
     int nl = wifiStatusLine.indexOf('\n', start);
     String line = nl == -1 ? wifiStatusLine.substring(start) : wifiStatusLine.substring(start, nl);
-    canvas_.setCursor(0, y);
+    bool fits = line.length() <= kSize2CharsPerLine;
+    canvas_.setTextSize(fits ? 2 : 1);
+    canvas_.setCursor(0, fits ? y : y + 4);
     canvas_.print(line.c_str());
     y += 20;
     if (nl == -1) break;
     start = static_cast<size_t>(nl) + 1;
   }
+  canvas_.setTextWrap(true);
 
   printHint(0, 118, "hold:back");
 }
@@ -1047,9 +1142,7 @@ void MenuSystem::renderSetTime() {
   }
 
   // Sync Now: fires on up/down, not tap (see the handleInput comment) --
-  // greyed out and unresponsive when there's no uplink to sync against,
-  // the same visual language dim rows already use elsewhere for "can't
-  // interact with this right now" (e.g. Radio's entries when unavailable).
+  // greyed out and unresponsive when there's no uplink to sync against.
   {
     bool focused = editField_ == 6;
     bool enabled = wifiOnline_;
@@ -1087,7 +1180,7 @@ void MenuSystem::renderTimezone() {
   // both halves comfortably under the screen width even at size 2.
   canvas_.setTextSize(2);
   canvas_.setTextColor(ST77XX_WHITE);
-  const char *label = timezone_.label();
+  const char *label = TimezoneStore::entry(editingTimezone_).label;  // the working copy
   const char *paren = strchr(label, '(');
   if (paren) {
     char region[24];
@@ -1106,9 +1199,9 @@ void MenuSystem::renderTimezone() {
   canvas_.setFont(&FreeSans9pt7b);
   setCursorTop(0, 70);
   canvas_.setTextColor(kDimGray);
-  canvas_.println("Takes effect on the");
-  canvas_.println("next NTP sync.");
+  canvas_.println("Clock follows once");
+  canvas_.println("online (needs NTP).");
   canvas_.setFont(nullptr);
 
-  printHint(0, 118, "up/down:change hold:back");
+  printHint(0, 118, "up/down:change hold:save");
 }

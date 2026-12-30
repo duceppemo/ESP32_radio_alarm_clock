@@ -22,14 +22,14 @@ class RadioTuner {
   // known address -- e.g. the module isn't wired up yet. Every method
   // below checks available() internally and no-ops (or returns a zeroed
   // default) rather than touching the underlying driver when it's false --
-  // the PU2CLR SI4735 library's waitToSend() polls the chip's Clear-To-Send
-  // bit in an unbounded loop with no timeout, so calling into it with no
-  // chip actually present hangs the calling task forever (this is exactly
-  // what used to happen when the web dashboard queried radio state
-  // unconditionally on every poll: an infinite busy-loop with no chip to
-  // ever set that bit, eventually tripping whichever task's watchdog was
-  // waiting on it). Callers still don't need to check available() first --
-  // it's just for deciding whether to show/skip radio UI.
+  // several PU2CLR SI4735 library calls (getStatus(), getRdsStatus()) retry
+  // in an unbounded loop for as long as the chip's status byte reports an
+  // error, which with no chip answering is forever: the calling task hangs
+  // (this is what used to happen when the web dashboard queried radio state
+  // unconditionally on every poll, eventually tripping whichever task's
+  // watchdog was waiting on it). Callers still don't need to check
+  // available() first -- it's just for deciding whether to show/skip radio
+  // UI.
   bool begin(uint8_t resetPin = Pins::RadioReset);
   bool available() const { return available_; }
 
@@ -38,8 +38,8 @@ class RadioTuner {
   // region's band, wrapping around at the edges -- stepping down from the
   // band minimum lands on the topmost frequency actually *on* the grid
   // (not always the same as the band's own upper bound; see
-  // RadioTuner.cpp's topOfGrid()), and vice versa -- what the Radio
-  // screen's held up/down buttons use. tune() itself still just clamps for
+  // RadioTuner.cpp's topOfGrid()), and vice versa -- what a tap of the
+  // Radio screen's up/down buttons does. tune() itself still just clamps for
   // absolute sets (presets, dashboard, region re-clamp), where jumping to
   // the opposite end of the band would be surprising rather than useful.
   void stepUp();
@@ -56,16 +56,18 @@ class RadioTuner {
   // clear the bar is rarely the strongest point). Ends back on the starting
   // frequency if nothing cleared the threshold anywhere in the band.
   //
-  // Returns immediately -- the sweep itself is advanced one candidate per
-  // SeekSettleMs by update() (call it every loop iteration), so nothing
-  // holds the shared state lock for the whole sweep. It used to block for
-  // the full pass: 103 steps x 30ms on Americas' grid, but ~206 on the
-  // 100kHz grids -- over 6s, past the 5s task watchdog AsyncTCP's own task
-  // runs under, so a dashboard request that merely *waited* on the lock
-  // during a full sweep (or a seek started from the dashboard, which ran
-  // the sweep on that task directly) rebooted the device. seeking() reports
-  // whether one is in progress; tune() (and therefore stepUp()/stepDown()/
-  // recallPreset()) cancels it.
+  // Returns immediately -- the sweep itself is advanced one candidate at a
+  // time by update() (call it every loop iteration), so nothing holds the
+  // shared state lock for the whole sweep. Each candidate costs about 60ms
+  // (the library's own 30ms tune delay plus SeekSettleMs), so a full pass
+  // is roughly 6s on Americas' 103-channel grid and 12s on the 100kHz
+  // grids. It used to block for all of that -- past the 5s task watchdog
+  // AsyncTCP's own task runs under, so a dashboard request that merely
+  // *waited* on the lock during a full sweep (or a seek started from the
+  // dashboard, which ran the sweep on that task directly) rebooted the
+  // device. seeking() reports whether one is in progress; tune() (and
+  // therefore stepUp()/stepDown()/recallPreset()) and applyRegion() cancel
+  // it.
   void seekUp();
   void seekDown();
   bool seeking() const { return seekPhase_ != SeekPhase::Idle; }
@@ -78,12 +80,11 @@ class RadioTuner {
   // which during a radio-wake ramp is the current (quiet, rising)
   // transient step, not the user's real setting. Used for on-screen
   // display and as the -1 base for volumeDown(), so that button feels like
-  // it's adjusting what you're actually hearing. volumeUp() is the
-  // exception while a ramp is holding the live value *below* the saved
-  // one: it jumps straight to the saved volume (i.e. "skip the ramp")
-  // rather than nudging the quiet transient step up by one and, worse,
-  // saving that as the new real volume -- a single press used to turn a
-  // saved 30 into a saved 5.
+  // it's adjusting what you're actually hearing. While a ramp is holding
+  // the live value *below* the saved one, neither button saves anything:
+  // volumeUp() jumps straight to the saved volume (i.e. "skip the ramp")
+  // and volumeDown() lowers only the live value -- a single press of either
+  // used to turn a saved 30 into a saved 5.
   uint8_t volume() const { return volume_; }
   // The last value actually requested via setVolume() (persisted to NVS) --
   // never touched by setVolumeTransient(), so it survives a sunrise ramp,
@@ -98,21 +99,33 @@ class RadioTuner {
   void setMuted(bool muted);
   bool muted() const { return muted_; }
 
-  uint16_t frequency10kHz();
-  float frequencyMHz() { return frequency10kHz() / 100.0f; }
+  // The frequency last tuned (the candidate currently being tried, during
+  // a seek); 0 with no tuner. Not an I2C query -- see RadioTuner.cpp.
+  uint16_t frequency10kHz() const;
+  float frequencyMHz() const { return frequency10kHz() / 100.0f; }
   uint8_t rssi();
   uint8_t snr();  // dB, 0-127 -- same live query as rssi(), see RadioTuner.cpp
+  // One live query: are RSSI and SNR both at or above the thresholds a seek
+  // stops on? What WakeController's dead-air check asks.
+  bool hasUsableSignal();
 
   uint8_t presetCount() const { return RadioConfig::MaxPresets; }
   uint16_t preset(uint8_t index) const { return presets_[index]; }
-  void storePreset(uint8_t index, uint16_t frequency10kHz);
+  // False (and nothing stored) for a bad index or a frequency outside the
+  // current region's band. 0 is accepted and clears the slot.
+  bool storePreset(uint8_t index, uint16_t frequency10kHz);
+  // Stores the station currently tuned. False with no tuner or mid-seek,
+  // when there is no "current station" to store.
+  bool storeCurrentAsPreset(uint8_t index);
   void recallPreset(uint8_t index);
 
-  // Pushes the current region's FM de-emphasis and band/step to the chip,
-  // re-clamping the current frequency into the new band if needed. Called
-  // once from begin(); call it again after changing region_'s selection
-  // (RegionStore::setIndex() itself is just a persisted index, same as
-  // TimezoneStore -- it doesn't know about RadioTuner or touch hardware).
+  // Switches the chip to the current region's band/step (re-clamping the
+  // tuned frequency into it if needed), then re-applies de-emphasis,
+  // volume, mute and the RDS setup -- the band switch power-cycles the
+  // chip, which forgets all of them. Called once from begin(); call it
+  // again after changing region_'s selection (RegionStore::setIndex()
+  // itself is just a persisted index, same as TimezoneStore -- it doesn't
+  // know about RadioTuner or touch hardware).
   void applyRegion();
 
   // Sleep timer: mutes automatically once it elapses.
@@ -155,11 +168,13 @@ class RadioTuner {
   // decoded from RDS groups 0/2 -- entirely independent of the disabled
   // Clock Time sync above (updateRdsSync()/pollRdsForTime()); this never
   // touches rdsBeginQuery()/getRdsDateTime() or si4735_'s own RDS methods
-  // at all. Empty ("") until something's actually been decoded. Call
-  // pollRdsText() once a second from main.cpp's slow tick; it no-ops
-  // unless the radio is available and unmuted (passive harvesting only,
-  // same spirit as the disabled fallback's "free while already
-  // listening" half -- never retunes or interrupts anything).
+  // at all. Empty ("") until something's actually been decoded, and
+  // cleared whenever the frequency changes. Call pollRdsText() once a
+  // second from main.cpp's slow tick; it only decodes while the radio is
+  // available and unmuted (passive harvesting only, same spirit as the
+  // disabled fallback's "free while already listening" half -- never
+  // retunes or interrupts anything). Only printable ASCII is kept; any
+  // other byte becomes a space.
   void pollRdsText();
   const char *stationName() const { return psName_; }
   const char *radioText() const { return radioText_; }
@@ -175,6 +190,11 @@ class RadioTuner {
 
  private:
   void applyVolume(uint8_t volume);
+  // Everything the chip forgets across a power-up: de-emphasis, volume,
+  // mute, RDS setup. See applyRegion().
+  void applyChipSettings();
+  // The only way the chip gets tuned, so frequency_ always matches it.
+  void setChipFrequency(uint16_t freq);
   // Drives Pins::AmpMute high (shunting the audio line to ground through the
   // external mute transistor) whenever muted_ or volume_ == 0, low
   // otherwise -- called from setMuted()/applyVolume() (and once from
@@ -184,9 +204,9 @@ class RadioTuner {
   // there's no chip call to skip.
   void updateAmpMutePin();
   // Writes freq to the persisted tuning-frequency key -- shared by tune()
-  // and by a successful seek (climbToLocalPeak()), which used to set the
-  // chip's frequency directly without ever persisting it, so a seeked
-  // station reverted to the last *tuned* one on reboot or a region switch.
+  // and by a successful seek (finishSeek()), which used to set the chip's
+  // frequency directly without ever persisting it, so a seeked station
+  // reverted to the last *tuned* one on reboot or a region switch.
   void persistFrequency(uint16_t freq);
   void markSettingsDirty();
   void save();
@@ -196,12 +216,15 @@ class RadioTuner {
   void pollRdsForTime();
   // Issues the FM_RDS_STATUS command directly over Wire (using
   // i2cAddress_, captured at begin()) and reads the 13-byte response, with
-  // a BOUNDED wait for CTS and a BOUNDED number of retries on an ERR
-  // response -- unlike the PU2CLR SI4735 library's own getRdsStatus(),
+  // a BOUNDED wait for CTS and a BOUNDED number of retries (re-sending the
+  // command each time) on an ERR response -- unlike the PU2CLR SI4735
+  // library's own getRdsStatus(),
   // which does both unbounded and is exactly what hung the whole device
-  // once already (see updateRdsSync()'s comment). Returns false (raw left
-  // untouched) if it gives up within those bounds; never blocks forever.
-  bool readRdsGroupSafely(uint8_t raw[13]);
+  // once already (see updateRdsSync()'s comment). argument is the
+  // command's one argument byte: 0 for a plain poll. Returns false (raw
+  // left untouched) if it gives up within those bounds or the read comes
+  // back short; never blocks forever.
+  bool readRdsStatus(uint8_t raw[13], uint8_t argument);
 
   // Seek state machine -- see seekUp(). Sweeping: stepping candidate by
   // candidate until one clears both thresholds. Climbing: that found, keep
@@ -223,19 +246,17 @@ class RadioTuner {
     uint8_t snr;
   };
   // One I2C query (getCurrentReceivedSignalQuality()) populates both RSSI
-  // and SNR -- this reads both from that single query, for the seek loops
-  // (which always want both from the same instant). The public rssi()/
-  // snr() stay independent single-value queries each -- see
+  // and SNR -- this reads both from that single query, for the seek and
+  // hasUsableSignal() (which always want both from the same instant). The
+  // public rssi()/snr() stay independent single-value queries each -- see
   // test_rssi_queries_fresh_signal_quality_each_call -- since the TFT and
-  // dashboard read them separately, often seconds apart; this is purely an
-  // internal shortcut for seekUp()/seekDown()/climbToLocalPeak(), which
-  // used to call rssi() then snr() back to back and pay for the same
-  // underlying query twice per candidate.
+  // dashboard read them separately, often seconds apart.
   SignalQuality readSignalQuality();
 
   SI4735 si4735_;
   RegionStore &region_;
   bool available_ = false;
+  uint16_t frequency_ = 0;  // what the chip is tuned to -- see setChipFrequency()
   uint8_t volume_ = RadioConfig::DefaultVolume;
   uint8_t persistedVolume_ = RadioConfig::DefaultVolume;
   bool muted_ = false;
@@ -272,7 +293,7 @@ class RadioTuner {
   DateTime rdsTime_;
 
   // Captured once in begin() (getDeviceI2CAddress() already found this) so
-  // readRdsGroupSafely() can talk to the chip directly without needing
+  // readRdsStatus() can talk to the chip directly without needing
   // si4735_ to expose its own private address.
   uint8_t i2cAddress_ = 0;
   char psName_[9] = {};       // 8-char PS name + NUL
@@ -281,8 +302,5 @@ class RadioTuner {
   bool radioTextAbFlagKnown_ = false;
   // Frequency last seen by pollRdsText() -- a change means a different
   // station, so the previous station's name/RadioText no longer apply.
-  // Checked here (not at every tune()/seekUp()/etc. call site) since some
-  // of those set the frequency directly on si4735_ rather than through a
-  // single shared path.
   uint16_t lastRdsFrequency_ = 0;
 };

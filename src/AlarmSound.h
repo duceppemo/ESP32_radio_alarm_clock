@@ -5,7 +5,7 @@
 #include "Config.h"
 
 // Drives a piezo buzzer wired directly to a GPIO pin (Pins::Buzzer) via
-// Arduino's tone()/noTone(). Entirely separate from FM/AM playback, which
+// Arduino's tone()/noTone(). Entirely separate from FM playback, which
 // runs SI4730 (analog audio out) -> amp -> speaker and never touches the
 // ESP32 -- see the note in Config.h. Used both as a selectable wake sound
 // and as the dead-air fallback when the radio has no signal.
@@ -19,7 +19,9 @@ class AlarmSound {
     uint16_t durationMs;
   };
 
-  bool begin();
+  // Just sets the pin up. A piezo on a GPIO can't be detected, so there is
+  // nothing to report.
+  void begin();
 
   void start(Tone tone);
   void stop();

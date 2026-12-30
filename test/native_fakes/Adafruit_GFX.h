@@ -11,7 +11,8 @@
 // for MenuSystem's render() calls (fillScreen/setCursor/setTextColor/
 // setTextSize/print/println/printf) to compile and run without a real
 // display. Output is discarded -- these tests care about the button-driven
-// state machine's effect on AlarmClock/RadioTuner, not pixels.
+// state machine's effect on AlarmClock/RadioTuner, not pixels. The one
+// thing recorded is how many frames were drawn.
 class Print {
  public:
   virtual ~Print() = default;
@@ -41,6 +42,12 @@ class Print {
   }
 };
 
+// How many whole frames have been pushed to a display (see drawRGBBitmap()).
+inline int &native_fake_frames_drawn() {
+  static int count = 0;
+  return count;
+}
+
 // Minimal stand-in for Adafruit_GFX's custom-font support -- just enough
 // surface for MenuSystem's setFont()/getTextBounds() calls to compile.
 // Native tests never render/inspect pixels, so the font data itself is
@@ -60,6 +67,7 @@ class Adafruit_GFX : public Print {
   }
   void setTextColor(uint16_t color) { (void)color; }
   void setTextSize(uint8_t size) { (void)size; }
+  void setTextWrap(bool wrap) { (void)wrap; }
   void setFont(const GFXfont *font) { (void)font; }
   // Fake metrics: pretend every string is 6px/char wide, 8px tall, with the
   // baseline 8px below the text's top -- close enough in shape to a real
@@ -75,12 +83,15 @@ class Adafruit_GFX : public Print {
     *w = static_cast<uint16_t>(len * 6);
     *h = 8;
   }
+  // MenuSystem blits each finished frame to the display with exactly one
+  // of these, so counting them counts redraws.
   void drawRGBBitmap(int16_t x, int16_t y, uint16_t *bitmap, int16_t w, int16_t h) {
     (void)x;
     (void)y;
     (void)bitmap;
     (void)w;
     (void)h;
+    native_fake_frames_drawn()++;
   }
   void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) {
     (void)x;

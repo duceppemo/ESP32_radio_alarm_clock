@@ -32,7 +32,7 @@ class RegionStore {
   void begin();
 
   uint8_t index() const { return index_; }
-  void setIndex(uint8_t index);  // clamped to [0, count()), persisted
+  void setIndex(uint8_t index);  // persisted; an out-of-range index selects 0
   const RegionEntry &current() const;
 
   static uint8_t count();

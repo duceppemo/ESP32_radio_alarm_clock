@@ -8,7 +8,8 @@
 
 // The single physical snooze button does different things depending on
 // context, so its button-press handling doesn't belong inlined in main.cpp:
-//   - An alarm is ringing/snoozed: snoozes it (the button's primary job).
+//   - An alarm is ringing: snoozes it (the button's primary job). Already
+//     snoozed: nothing -- a press doesn't extend the snooze.
 //   - Otherwise, if the radio is on (unmuted): toggles a sleep timer, so
 //     the same button doubles as "turn the radio off in N minutes" while
 //     falling asleep to it. A second press cancels it.

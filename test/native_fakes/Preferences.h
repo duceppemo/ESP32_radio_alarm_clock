@@ -2,8 +2,8 @@
 
 // Minimal in-memory stand-in for the ESP32 core's Preferences (NVS wrapper),
 // for native unit tests -- Preferences itself is ESP32-core-specific and
-// isn't provided by ArduinoFake. Only implements what AlarmClock actually
-// calls. Backed by one process-wide static map, so tests must call
+// isn't provided by ArduinoFake. Only implements what the tested modules
+// actually call. Backed by one process-wide static map, so tests must call
 // Preferences::resetAll() between cases to avoid leaking state.
 
 #include <cstdint>

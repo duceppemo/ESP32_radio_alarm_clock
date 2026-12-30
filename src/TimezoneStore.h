@@ -14,8 +14,9 @@ struct TimezoneEntry {
 // User-selectable timezone, persisted to NVS -- replaces what used to be a
 // single hardcoded POSIX TZ string in Config.h. Selection is by index into
 // a small curated list (index-based cycling suits the TFT's 3-button
-// up/down UI as well as a dashboard dropdown); WebDashboard reads
-// posixString() when syncing from NTP. Defaults to UTC -- the one entry
+// up/down UI as well as a dashboard dropdown); WebDashboard hands
+// posixString() to libc whenever the selection changes. Defaults to UTC --
+// the one entry
 // that's correct regardless of where the device actually is, since nothing
 // here should guess the user's location.
 class TimezoneStore {
@@ -23,7 +24,7 @@ class TimezoneStore {
   void begin();
 
   uint8_t index() const { return index_; }
-  void setIndex(uint8_t index);  // clamped to [0, count()), persisted
+  void setIndex(uint8_t index);  // persisted; an out-of-range index selects 0
   void next();
   void previous();
 

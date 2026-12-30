@@ -25,7 +25,7 @@ jobs:
 
       # The tag is the source of truth for what gets published, but
       # FirmwareVersion in Config.h is what the running device actually
-      # reports (boot screen, dashboard) -- if they drift apart, a release
+      # reports (on its boot screen) -- if they drift apart, a release
       # would carry a different version than the firmware itself claims to
       # be. Fail loudly rather than publish a mismatched build.
       - name: Check tag matches FirmwareVersion in Config.h
@@ -39,8 +39,19 @@ jobs:
             exit 1
           fi
 
-      # Same retry as CI's firmware job -- PlatformIO's package registry
+      # A tag can be pushed for any commit, including one CI never saw (or
+      # saw fail) -- so the tests run here too, before anything is built or
+      # published. Same retry as CI: PlatformIO's package registry
       # occasionally drops a download mid-fetch with no code involved.
+      - name: Run unit tests
+        run: |
+          for i in 1 2 3; do
+            pio test -e native && exit 0
+            echo "Attempt $i failed, retrying in 15s..."
+            sleep 15
+          done
+          exit 1
+
       - name: Build firmware
         run: |
           for i in 1 2 3; do
@@ -71,10 +82,13 @@ jobs:
               WiFi section) -- no USB cable needed.
             - **First flash, or the OTA page is unreachable:** download
               `esp32-alarm-clock-v*-full-flash.bin` and write it to the
-              board over USB starting at flash offset `0x0`, e.g.:
+              board over USB starting at flash offset `0x0`. Put the board
+              in bootloader mode first -- hold **D0**, tap **Reset**, release
+              D0 (the screen stays dark) -- then:
               `esptool.py --chip esp32s3 write_flash 0x0 esp32-alarm-clock-v*-full-flash.bin`
-              (erases and replaces everything, bootloader included -- use
-              this one if you're not sure which to pick).
+              and tap Reset again when it finishes. This erases and replaces
+              everything, bootloader included -- use this one if you're not
+              sure which to pick.
           files: |
             esp32-alarm-clock-v*-ota-update.bin
             esp32-alarm-clock-v*-full-flash.bin

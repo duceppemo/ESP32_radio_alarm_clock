@@ -69,7 +69,7 @@ static const char kDashboardHtml[] = R"rawliteral(
   <label>Time zone
     <select id="tzSelect" onchange="setTimezone()"></select>
   </label>
-  <div class="status">Takes effect on the next NTP sync (immediately, if online).</div>
+  <div class="status">The clock follows as soon as the device is online (it needs NTP to shift the time).</div>
   <label>Clock format</label>
   <button class="secondary" id="timeFormatBtn" onclick="toggleTimeFormat()">--</button>
 </section>
@@ -122,7 +122,7 @@ static const char kDashboardHtml[] = R"rawliteral(
 
 <section>
   <h2>Settings backup</h2>
-  <textarea id="settingsBlob" placeholder="Export shows alarms, snooze length, timezone, clock format, region, and radio presets/volume/mute as JSON here. Paste a previous export and Apply to restore it.">
+  <textarea id="settingsBlob" placeholder="Export shows alarms, snooze length, timezone, clock format, region, and radio presets/volume/mute as JSON here. Paste a previous export and Apply to restore it."></textarea>
   <div class="row">
     <button class="secondary" onclick="exportSettings()">Export</button>
     <button onclick="importSettings()">Apply</button>
@@ -132,15 +132,26 @@ static const char kDashboardHtml[] = R"rawliteral(
 <script>
 const dayLabels = ['Su','Mo','Tu','We','Th','Fr','Sa'];
 
-// A rejected write ({ok:false, error:"..."}) used to be silently ignored --
-// the next poll just snapped the control back to its old value with no
-// hint why. Surface it; callers still get the parsed body either way.
+// Reads (GET) return the parsed body, or throw if there isn't a good one.
+// Writes (POST) never throw for a server-side refusal: they alert the
+// reason and return {ok:false}, so callers can tell a save that didn't
+// happen from one that did -- a rejected write used to be silently
+// ignored, the next poll just snapping the control back with no hint why.
+// Not every refusal has a JSON body (a 401, or the server turning away a
+// malformed or oversized request), so the status code is checked too.
 async function api(path, options) {
+  const isWrite = !!(options && options.method === 'POST');
   const res = await fetch(path, options);
-  const body = await res.json();
-  if (body && body.ok === false && body.error) alert(body.error);
-  return body;
+  let body = null;
+  try { body = await res.json(); } catch (e) { /* no JSON body */ }
+  if (res.ok && body && body.ok !== false) return body;
+  const message = (body && body.error) || `Request failed (HTTP ${res.status}).`;
+  if (!isWrite) throw new Error(message);
+  alert(message);
+  return { ok: false, error: message };
 }
+const jsonPost = (payload) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(payload) });
 
 const wakeSources = [['radio', 'Radio'], ['beep', 'Beep'], ['chime', 'Chime']];
 
@@ -160,6 +171,48 @@ function to24Hour(h12, period) {
 let rebooting = false;
 let is24HourFormat = true;  // kept in sync by refresh(); toggleTimeFormat() flips this
 
+// Alarm rows with edits not saved yet -- refresh() leaves those alone.
+// Going by keyboard focus alone lost an edit the moment the field was left
+// (dismissing a phone keyboard, say) and the next poll arrived, before
+// Save had been tapped.
+const dirtyAlarms = new Set();
+let lastPresetsKey = null;
+
+// One poll at a time. On a slow or unreachable device the 2s timer (and
+// every action's own refresh) used to stack requests up, which then landed
+// in a burst and could apply an older answer over a newer one. A refresh
+// asked for mid-poll runs once that poll is done, so a save still shows up.
+let refreshing = false;
+let refreshQueued = false;
+
+function renderPreset(presetsEl, freq, i) {
+  const wrap = document.createElement('span');
+  wrap.style.display = 'inline-flex';
+  wrap.style.marginRight = '0.3rem';
+
+  const b = document.createElement('button');
+  b.className = 'secondary';
+  b.style.margin = '0.2rem 0';
+  b.textContent = freq ? (freq / 100).toFixed(1) : `Set ${i + 1}`;
+  b.onclick = () => freq ? radioPreset('recall', i) : radioPreset('store', i);
+  wrap.appendChild(b);
+
+  if (freq) {
+    // Tapping the preset itself always recalls it once assigned -- this
+    // is the only way to overwrite it with the current frequency.
+    const reassign = document.createElement('button');
+    reassign.className = 'secondary';
+    reassign.title = 'Reassign to current frequency';
+    reassign.textContent = '✎';
+    reassign.style.margin = '0.2rem 0 0.2rem 1px';
+    reassign.style.padding = '0.5rem 0.6rem';
+    reassign.onclick = () => radioPreset('store', i);
+    wrap.appendChild(reassign);
+  }
+
+  presetsEl.appendChild(wrap);
+}
+
 // Was 5 separate requests (status/security/timezone/radio/alarms) every
 // 2s -- each one blocks on the device's shared state lock until loop()
 // releases it, and that much sustained contention was enough to trip the
@@ -169,6 +222,8 @@ let is24HourFormat = true;  // kept in sync by refresh(); toggleTimeFormat() fli
 // runtime and doesn't need to ride along on every poll.
 async function refresh() {
   if (rebooting) return;
+  if (refreshing) { refreshQueued = true; return; }
+  refreshing = true;
   try {
     const status = await api('/api/status');
     const battery = status.batteryPercent === undefined ? '' :
@@ -225,72 +280,61 @@ async function refresh() {
     document.getElementById('sleepStatus').textContent =
       radio.sleepTimerMinutes > 0 ? `${radio.sleepTimerMinutes} min left` : '';
     const presetsEl = document.getElementById('presets');
-    presetsEl.innerHTML = '';
-    radio.presets.forEach((freq, i) => {
-      const wrap = document.createElement('span');
-      wrap.style.display = 'inline-flex';
-      wrap.style.marginRight = '0.3rem';
-
-      const b = document.createElement('button');
-      b.className = 'secondary';
-      b.style.margin = '0.2rem 0';
-      b.textContent = freq ? (freq / 100).toFixed(1) : `Set ${i + 1}`;
-      b.onclick = () => freq ? radioPreset('recall', i) : radioPreset('store', i);
-      wrap.appendChild(b);
-
-      if (freq) {
-        // Tapping the preset itself always recalls it once assigned -- this
-        // is the only way to overwrite it with the current frequency.
-        const reassign = document.createElement('button');
-        reassign.className = 'secondary';
-        reassign.title = 'Reassign to current frequency';
-        reassign.textContent = '✎';
-        reassign.style.margin = '0.2rem 0 0.2rem 1px';
-        reassign.style.padding = '0.5rem 0.6rem';
-        reassign.onclick = () => radioPreset('store', i);
-        wrap.appendChild(reassign);
-      }
-
-      presetsEl.appendChild(wrap);
-    });
+    // Rebuilt only when a preset actually changed, not on every poll.
+    const presetsKey = JSON.stringify(radio.presets);
+    const presetsChanged = presetsKey !== lastPresetsKey;
+    lastPresetsKey = presetsKey;
+    if (presetsChanged) {
+      presetsEl.innerHTML = '';
+      radio.presets.forEach((freq, i) => renderPreset(presetsEl, freq, i));
+    }
 
     const alarms = status.alarms;
     const snoozeMinutesInput = document.getElementById('snoozeMinutes');
     if (document.activeElement !== snoozeMinutesInput) snoozeMinutesInput.value = alarms.snoozeMinutes;
     const list = document.getElementById('alarmList');
-    // Skip the rebuild while a field inside the list is being edited, so an
-    // in-progress edit isn't wiped out by a poll that lands mid-keystroke.
-    // Doesn't apply to the Save button itself (not INPUT/SELECT), so the
-    // list still refreshes normally right after saving.
-    const active = document.activeElement;
-    const editing = list.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'SELECT');
-    if (!editing) {
-      list.innerHTML = '';
-      const use12h = !status.is24HourFormat;
-      alarms.alarms.forEach((a, i) => {
-        const div = document.createElement('div');
-        div.className = 'row' + (status.alarmState !== 'idle' && alarms.ringingIndex === i ? ' alarm-ringing' : '');
-        const hour12 = use12h ? to12Hour(a.hour) : null;
-        const hourValue = use12h ? hour12.h12 : a.hour;
-        const hourMin = use12h ? 1 : 0;
-        const hourMax = use12h ? 12 : 23;
-        const ampmSelect = use12h ? `
-          <select id="p${i}" style="width:auto">
-            <option value="AM" ${hour12.period === 'AM' ? 'selected' : ''}>AM</option>
-            <option value="PM" ${hour12.period === 'PM' ? 'selected' : ''}>PM</option>
-          </select>` : '';
-        div.innerHTML = `
-          <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="updateAlarm(${i})" id="en${i}">
-          <input type="number" value="${hourValue}" min="${hourMin}" max="${hourMax}" class="time-input" id="h${i}">:
-          <input type="number" value="${a.minute}" min="0" max="59" class="time-input" id="m${i}">
-          ${ampmSelect}
-          <span class="days">${dayLabels.map((d, di) => `<label><input type="checkbox" ${a.days[di] ? 'checked' : ''} id="d${i}_${di}">${d}</label>`).join('')}</span>
-          <select id="w${i}" style="width:auto">${wakeSources.map(([v, l]) => `<option value="${v}" ${a.wakeSource === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-          <button onclick="updateAlarm(${i})">Save</button>`;
-        list.appendChild(div);
-      });
-    }
-  } catch (e) { /* device may be mid-reboot after WiFi save */ }
+    const use12h = !status.is24HourFormat;
+    alarms.alarms.forEach((a, i) => {
+      let row = document.getElementById('alarmRow' + i);
+      if (!row) {
+        row = document.createElement('div');
+        row.id = 'alarmRow' + i;
+        row.addEventListener('input', () => dirtyAlarms.add(i));
+        row.addEventListener('change', () => dirtyAlarms.add(i));
+        list.appendChild(row);
+      }
+      row.className = 'row' + (status.alarmState !== 'idle' && alarms.ringingIndex === i ? ' alarm-ringing' : '');
+      // A row is redrawn only when the device's copy of it changed, and
+      // never while it holds an unsaved edit or the field being typed in.
+      const active = document.activeElement;
+      const editing = row.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'SELECT');
+      const key = JSON.stringify(a) + (use12h ? '/12' : '/24');
+      if (dirtyAlarms.has(i) || editing || row.dataset.key === key) return;
+      row.dataset.key = key;
+      const hour12 = use12h ? to12Hour(a.hour) : null;
+      const hourValue = use12h ? hour12.h12 : a.hour;
+      const hourMin = use12h ? 1 : 0;
+      const hourMax = use12h ? 12 : 23;
+      const ampmSelect = use12h ? `
+        <select id="p${i}" style="width:auto">
+          <option value="AM" ${hour12.period === 'AM' ? 'selected' : ''}>AM</option>
+          <option value="PM" ${hour12.period === 'PM' ? 'selected' : ''}>PM</option>
+        </select>` : '';
+      row.innerHTML = `
+        <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="updateAlarm(${i})" id="en${i}">
+        <input type="number" value="${hourValue}" min="${hourMin}" max="${hourMax}" class="time-input" id="h${i}">:
+        <input type="number" value="${a.minute}" min="0" max="59" class="time-input" id="m${i}">
+        ${ampmSelect}
+        <span class="days">${dayLabels.map((d, di) => `<label><input type="checkbox" ${a.days[di] ? 'checked' : ''} id="d${i}_${di}">${d}</label>`).join('')}</span>
+        <select id="w${i}" style="width:auto">${wakeSources.map(([v, l]) => `<option value="${v}" ${a.wakeSource === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <button onclick="updateAlarm(${i})">Save</button>`;
+    });
+  } catch (e) {
+    /* device unreachable or busy (e.g. mid-reboot after a WiFi save) -- the next poll retries */
+  } finally {
+    refreshing = false;
+    if (refreshQueued) { refreshQueued = false; refresh(); }
+  }
 }
 
 // The option list itself is static (never changes at runtime), so it's
@@ -318,8 +362,11 @@ async function loadRegionOptions() {
 }
 
 async function saveWifi() {
-  await api('/api/wifi', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ssid: document.getElementById('wifiSsid').value, password: document.getElementById('wifiPassword').value }) });
+  const result = await api('/api/wifi', jsonPost({ ssid: document.getElementById('wifiSsid').value,
+    password: document.getElementById('wifiPassword').value }));
+  // Refused (no SSID entered, say): nothing was saved and nothing is
+  // rebooting, so keep polling.
+  if (!result.ok) return;
   // The device waits ~1.5s before actually rebooting, so without this the
   // next periodic poll could land in that window and flicker this message
   // back to a stale status right before the connection drops anyway.
@@ -330,22 +377,21 @@ async function saveWifi() {
 async function saveSecurity() {
   const password = document.getElementById('authPassword').value;
   if (!password) { alert('Enter a new password.'); return; }
-  await api('/api/security', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: document.getElementById('authUsername').value, password }) });
+  const result = await api('/api/security',
+    jsonPost({ username: document.getElementById('authUsername').value, password }));
+  if (!result.ok) return;
   document.getElementById('authPassword').value = '';
   alert('Login updated. Reload the page and sign in with the new credentials.');
 }
 
 async function setTimezone() {
   const index = parseInt(document.getElementById('tzSelect').value, 10);
-  await api('/api/timezone', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ index }) });
+  await api('/api/timezone', jsonPost({ index }));
   refresh();
 }
 
 async function toggleTimeFormat() {
-  await api('/api/timeformat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ is24Hour: !is24HourFormat }) });
+  await api('/api/timeformat', jsonPost({ is24Hour: !is24HourFormat }));
   refresh();
 }
 
@@ -371,33 +417,36 @@ function setVolume(v) {
     volumeTimer = null;
     const value = pendingVolume;
     pendingVolume = null;
-    await api('/api/radio', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'volume', value }) });
+    await api('/api/radio', jsonPost({ action: 'volume', value }));
   }, 100);
 }
 function toggleMute() { radioAction('toggleMute'); }
 function radioPreset(action, index) { radioAction(action === 'recall' ? 'recallPreset' : 'storePreset', index); }
 
 async function radioAction(action, value) {
-  await api('/api/radio', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, value }) });
+  await api('/api/radio', jsonPost({ action, value }));
   refresh();
 }
 
 async function updateAlarm(i) {
   const days = dayLabels.map((_, di) => document.getElementById(`d${i}_${di}`).checked);
   let hour = parseInt(document.getElementById(`h${i}`).value, 10);
+  const minute = parseInt(document.getElementById(`m${i}`).value, 10);
   const periodEl = document.getElementById(`p${i}`);  // only present in 12h format
+  const hourOk = periodEl ? (hour >= 1 && hour <= 12) : (hour >= 0 && hour <= 23);
+  if (!hourOk || !(minute >= 0 && minute <= 59)) { alert('Enter a valid time.'); return; }
   if (periodEl) hour = to24Hour(hour, periodEl.value);
-  await api('/api/alarms', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      index: i,
-      enabled: document.getElementById(`en${i}`).checked,
-      hour,
-      minute: parseInt(document.getElementById(`m${i}`).value, 10),
-      wakeSource: document.getElementById(`w${i}`).value,
-      days,
-    }) });
+  const result = await api('/api/alarms', jsonPost({
+    index: i,
+    enabled: document.getElementById(`en${i}`).checked,
+    hour,
+    minute,
+    wakeSource: document.getElementById(`w${i}`).value,
+    days,
+  }));
+  // Saved: the row is the device's again. Refused: keep the edit on screen
+  // so it can be corrected.
+  if (result.ok) dirtyAlarms.delete(i);
   refresh();
 }
 
@@ -408,25 +457,31 @@ async function alarmAction(action) {
 
 async function saveSnoozeMinutes() {
   const minutes = parseInt(document.getElementById('snoozeMinutes').value, 10);
-  await api('/api/alarms/snooze-minutes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ minutes }) });
+  await api('/api/alarms/snooze-minutes', jsonPost({ minutes }));
   refresh();
 }
 
 async function exportSettings() {
-  const settings = await api('/api/settings');
-  document.getElementById('settingsBlob').value = JSON.stringify(settings, null, 2);
+  try {
+    const settings = await api('/api/settings');
+    document.getElementById('settingsBlob').value = JSON.stringify(settings, null, 2);
+  } catch (e) {
+    alert('Export failed: ' + e.message);
+  }
 }
 
 async function importSettings() {
+  let parsed;
   try {
-    const parsed = JSON.parse(document.getElementById('settingsBlob').value);
-    await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(parsed) });
-    refresh();
+    parsed = JSON.parse(document.getElementById('settingsBlob').value);
   } catch (e) {
     alert('Invalid JSON: ' + e.message);
+    return;
   }
+  // Applied settings replace every alarm row, edited or not.
+  const result = await api('/api/settings', jsonPost(parsed));
+  if (result.ok) dirtyAlarms.clear();
+  refresh();
 }
 
 loadTimezoneOptions();

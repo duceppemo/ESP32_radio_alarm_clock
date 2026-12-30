@@ -7,6 +7,7 @@
 #include "RadioTuner.h"
 #include "RegionStore.h"
 #include "SI4735.h"
+#include "TestClock.h"
 #include "TimeFormatStore.h"
 #include "TimezoneStore.h"
 
@@ -59,15 +60,22 @@ void runSeek(RadioTuner &radio) {
   TEST_ASSERT_FALSE_MESSAGE(radio.seeking(), "seek never finished");
 }
 
+// Puts a button down (or lets it up) and runs the menu until that counts.
+// DebouncedButton only believes a level it has read continuously for 30ms,
+// so one update() is never enough: the first sees the new level and starts
+// timing it, the second -- 50ms on, level unchanged -- commits it. That
+// second call is the one in which the press/release edge is acted on.
+void setButton(uint8_t pin, bool pressed, MenuSystem &menu, bool wifiOnline = true) {
+  native_fake_digital_state(pin) = (pressed == isActiveHighPin(pin)) ? HIGH : LOW;
+  menu.update(kNow, "", wifiOnline);
+  advance(50);
+  menu.update(kNow, "", wifiOnline);
+}
+
 // Short press: released well under MenuSystem's 1000ms long-press threshold.
 void tap(uint8_t pin, MenuSystem &menu) {
-  bool activeHigh = isActiveHighPin(pin);
-  native_fake_digital_state(pin) = activeHigh ? HIGH : LOW;  // press
-  advance(50);
-  menu.update(kNow, "");
-  native_fake_digital_state(pin) = activeHigh ? LOW : HIGH;  // release -> idle
-  advance(50);
-  menu.update(kNow, "");
+  setButton(pin, true, menu);
+  setButton(pin, false, menu);
 }
 
 // Long press: fires the instant the hold crosses the 1000ms threshold --
@@ -76,15 +84,10 @@ void tap(uint8_t pin, MenuSystem &menu) {
 // update() call should be a no-op (longPressFired_ latches until the next
 // fresh press), which is exactly what callers rely on this helper for.
 void hold(uint8_t pin, MenuSystem &menu) {
-  bool activeHigh = isActiveHighPin(pin);
-  native_fake_digital_state(pin) = activeHigh ? HIGH : LOW;  // press
-  advance(50);
-  menu.update(kNow, "");  // registers the press
+  setButton(pin, true, menu);   // registers the press
   advance(1050);
-  menu.update(kNow, "");  // still held -- long press fires here
-  native_fake_digital_state(pin) = activeHigh ? LOW : HIGH;  // release -> idle
-  advance(50);
-  menu.update(kNow, "");  // release -- latched, must not fire anything again
+  menu.update(kNow, "");        // still held -- long press fires here
+  setButton(pin, false, menu);  // release -- latched, must not fire anything again
 }
 }  // namespace
 
@@ -196,16 +199,12 @@ void test_holding_through_a_long_press_screen_change_does_not_cascade_further() 
   // press, continuing to hold here would look identical to a second long
   // press on AlarmList and cascade AlarmEdit -> AlarmList -> Home in one
   // continuous hold, when only one "back" was intended.
-  native_fake_digital_state(Pins::MenuSelect) = LOW;
-  advance(50);
-  menu.update(kNow, "");  // press registers
+  setButton(Pins::MenuSelect, true, menu);  // press registers
   advance(1050);
   menu.update(kNow, "");  // long press fires once: AlarmEdit -> AlarmList
   advance(500);
   menu.update(kNow, "");  // still held -- must not cascade to Home
-  native_fake_digital_state(Pins::MenuSelect) = HIGH;
-  advance(50);
-  menu.update(kNow, "");  // release -- must not fire a short press either
+  setButton(Pins::MenuSelect, false, menu);  // release -- must not fire a short press either
 
   // If we're actually still on AlarmList (no cascade), a fresh short tap
   // re-enters AlarmEdit for alarm 0; toggle it on and save. Had a cascade
@@ -353,9 +352,7 @@ void test_radio_screen_long_hold_fires_seek_even_off_the_repeat_schedule() {
     advance(10);
     menu.update(kNow, "");
   }
-  native_fake_digital_state(Pins::MenuUp) = LOW;  // release
-  advance(50);
-  menu.update(kNow, "");
+  setButton(Pins::MenuUp, false, menu);  // release
   runSeek(radio);
 
   TEST_ASSERT_EQUAL(target, radio.frequency10kHz());
@@ -450,16 +447,12 @@ void test_radio_screen_holding_up_under_the_long_press_threshold_does_not_repeat
   // threshold), ticking at the same cadence DebouncedButton's auto-repeat
   // uses (450ms initial delay, then every 150ms) -- before this fix, each
   // of these later ticks would have auto-repeated another step.
-  native_fake_digital_state(Pins::MenuUp) = HIGH;  // press (active-high)
-  advance(50);
-  menu.update(kNow, "");  // registers the press -- one immediate step
+  setButton(Pins::MenuUp, true, menu);  // registers the press -- one immediate step
   advance(500);
   menu.update(kNow, "");  // used to auto-repeat a step here
   advance(200);
   menu.update(kNow, "");  // and again here
-  native_fake_digital_state(Pins::MenuUp) = LOW;  // release, still well under 1000ms
-  advance(50);
-  menu.update(kNow, "");
+  setButton(Pins::MenuUp, false, menu);  // release, still well under 1000ms
 
   TEST_ASSERT_EQUAL(startFreq + kFmStep, radio.frequency10kHz());
 }
@@ -714,12 +707,8 @@ void test_set_time_sync_now_does_nothing_while_offline() {
   tap(Pins::MenuSelect, menu);  // -> field 5 = Format
   tap(Pins::MenuSelect, menu);  // -> field 6 = Sync Now
 
-  native_fake_digital_state(Pins::MenuUp) = HIGH;  // press, offline this time
-  advance(50);
-  menu.update(kNow, "", /*wifiOnline=*/false);
-  native_fake_digital_state(Pins::MenuUp) = LOW;
-  advance(50);
-  menu.update(kNow, "", /*wifiOnline=*/false);
+  setButton(Pins::MenuUp, true, menu, /*wifiOnline=*/false);  // press, offline this time
+  setButton(Pins::MenuUp, false, menu, /*wifiOnline=*/false);
 
   TEST_ASSERT_FALSE(menu.consumeNtpSyncRequest());
 }
@@ -844,13 +833,259 @@ void test_timezone_screen_cycles_selection() {
 
   tap(Pins::MenuUp, menu);
   tap(Pins::MenuUp, menu);
-  TEST_ASSERT_EQUAL(2, timezone.index());
-
   tap(Pins::MenuDown, menu);
-  TEST_ASSERT_EQUAL(1, timezone.index());
+  // Scrolling only moves a working copy. Regression: every step used to be
+  // written to flash as it went by, and none of them was ever applied --
+  // the clock kept showing the old zone until the next reboot.
+  TEST_ASSERT_EQUAL(0, timezone.index());
+  TEST_ASSERT_FALSE(menu.consumeNtpSyncRequest());
 
-  hold(Pins::MenuSelect, menu);  // back to Home -- selection stays as left
+  hold(Pins::MenuSelect, menu);  // back to Home: stored, and a resync asked for so it takes effect
   TEST_ASSERT_EQUAL(1, timezone.index());
+  TEST_ASSERT_TRUE(menu.consumeNtpSyncRequest());
+}
+
+void test_leaving_the_timezone_screen_unchanged_requests_nothing() {
+  AlarmClock alarms;
+  alarms.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  Adafruit_ST7789 tft(0, 0, 0);
+  TimezoneStore timezone;
+  timezone.begin();
+  TimeFormatStore timeFormat;
+  timeFormat.begin();
+  MenuSystem menu(tft, alarms, radio, nullptr, nullptr, timezone, timeFormat);
+  menu.begin();
+
+  for (int i = 0; i < 4; i++) tap(Pins::MenuDown, menu);  // Home cursor -> TZ(4)
+  tap(Pins::MenuSelect, menu);  // enter Timezone screen
+  tap(Pins::MenuUp, menu);
+  tap(Pins::MenuDown, menu);    // back where it started
+  hold(Pins::MenuSelect, menu);
+
+  TEST_ASSERT_EQUAL(0, timezone.index());
+  TEST_ASSERT_FALSE(menu.consumeNtpSyncRequest());
+}
+
+void test_an_alarm_interrupting_the_timezone_screen_keeps_the_zone_picked() {
+  AlarmClock alarms;
+  alarms.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  Adafruit_ST7789 tft(0, 0, 0);
+  TimezoneStore timezone;
+  timezone.begin();
+  TimeFormatStore timeFormat;
+  timeFormat.begin();
+  MenuSystem menu(tft, alarms, radio, nullptr, nullptr, timezone, timeFormat);
+  menu.begin();
+
+  for (int i = 0; i < 4; i++) tap(Pins::MenuDown, menu);  // Home cursor -> TZ(4)
+  tap(Pins::MenuSelect, menu);  // enter Timezone screen
+  tap(Pins::MenuUp, menu);
+  tap(Pins::MenuUp, menu);
+
+  Alarm a;
+  a.hour = 7;
+  a.minute = 0;
+  a.enabled = true;
+  a.daysMask = 0b1111111;
+  alarms.setAlarm(0, a);
+  alarms.update(kNow);
+  advance(50);
+  menu.update(kNow, "");  // the ring pulls the UI to Home
+
+  TEST_ASSERT_EQUAL(2, timezone.index());
+  TEST_ASSERT_TRUE(menu.consumeNtpSyncRequest());
+}
+
+// ---- Set Time: what Save writes ----
+
+void test_set_time_saved_untouched_leaves_the_clock_alone() {
+  // Regression: Save always wrote the working copy with seconds forced to
+  // 0 -- walking through the screen just to look, then tapping Save, set
+  // the clock back to the moment the screen was opened.
+  AlarmClock alarms;
+  alarms.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  RTC_DS3231 rtc;
+  rtc.adjust(kNow);
+  Adafruit_ST7789 tft(0, 0, 0);
+  TimezoneStore timezone;
+  timezone.begin();
+  TimeFormatStore timeFormat;
+  timeFormat.begin();
+  MenuSystem menu(tft, alarms, radio, nullptr, &rtc, timezone, timeFormat);
+  menu.begin();
+
+  DateTime later = kNow + TimeSpan(0, 0, 1, 23);
+  rtc.adjust(later);  // time moved on while the screen was open
+
+  for (int i = 0; i < 3; i++) tap(Pins::MenuDown, menu);  // Home cursor -> Time(3)
+  tap(Pins::MenuSelect, menu);                            // enter Set Time
+  for (int i = 0; i < 7; i++) tap(Pins::MenuSelect, menu);  // walk to Save without touching anything
+  tap(Pins::MenuSelect, menu);                            // commit
+
+  TEST_ASSERT_EQUAL(later.unixtime(), rtc.now().unixtime());
+}
+
+void test_set_time_changing_only_the_date_keeps_the_running_time() {
+  // The date fields being edited must not drag the time back to what it
+  // was when the screen opened (or zero its seconds).
+  AlarmClock alarms;
+  alarms.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  RTC_DS3231 rtc;
+  rtc.adjust(kNow);
+  Adafruit_ST7789 tft(0, 0, 0);
+  TimezoneStore timezone;
+  timezone.begin();
+  TimeFormatStore timeFormat;
+  timeFormat.begin();
+  MenuSystem menu(tft, alarms, radio, nullptr, &rtc, timezone, timeFormat);
+  menu.begin();
+
+  for (int i = 0; i < 3; i++) tap(Pins::MenuDown, menu);  // Home cursor -> Time(3)
+  tap(Pins::MenuSelect, menu);  // enter Set Time, field 0 = Year
+  tap(Pins::MenuSelect, menu);  // -> field 1 = Month
+  tap(Pins::MenuSelect, menu);  // -> field 2 = Day
+  tap(Pins::MenuUp, menu);      // 25 -> 26
+  for (int i = 0; i < 5; i++) tap(Pins::MenuSelect, menu);  // -> Save (field 7)
+
+  // The commit itself, with the clock now reading 07:03:42.
+  DateTime atSave(2026, 8, 25, 7, 3, 42);
+  native_fake_digital_state(Pins::MenuSelect) = LOW;
+  menu.update(atSave, "");
+  advance(50);
+  menu.update(atSave, "");
+  native_fake_digital_state(Pins::MenuSelect) = HIGH;
+  menu.update(atSave, "");
+  advance(50);
+  menu.update(atSave, "");
+
+  TEST_ASSERT_EQUAL(26, rtc.now().day());
+  TEST_ASSERT_EQUAL(7, rtc.now().hour());
+  TEST_ASSERT_EQUAL(3, rtc.now().minute());
+  TEST_ASSERT_EQUAL(42, rtc.now().second());
+}
+
+// ---- A ring starting while a button is already down ----
+
+void test_a_hold_in_progress_when_the_alarm_starts_does_not_dismiss_it() {
+  // Regression: holding Select to back out of a screen at the moment an
+  // alarm fired carried the same hold onto the ALARM screen, where it read
+  // as hold-to-dismiss -- the alarm was gone before it was ever seen.
+  AlarmClock alarms;
+  alarms.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  Adafruit_ST7789 tft(0, 0, 0);
+  TimezoneStore timezone;
+  timezone.begin();
+  TimeFormatStore timeFormat;
+  timeFormat.begin();
+  MenuSystem menu(tft, alarms, radio, nullptr, nullptr, timezone, timeFormat);
+  menu.begin();
+
+  tap(Pins::MenuDown, menu);    // Home cursor: Alarms(0) -> Radio(1)
+  tap(Pins::MenuSelect, menu);  // enter Radio screen
+
+  setButton(Pins::MenuSelect, true, menu);  // starts holding, to back out
+  advance(600);
+  menu.update(kNow, "");
+
+  Alarm a;
+  a.hour = 7;
+  a.minute = 0;
+  a.enabled = true;
+  a.daysMask = 0b1111111;
+  alarms.setAlarm(0, a);
+  alarms.update(kNow);  // rings mid-hold
+
+  advance(600);  // 1250ms held in total: past the long-press threshold
+  menu.update(kNow, "");
+  advance(600);
+  menu.update(kNow, "");
+  setButton(Pins::MenuSelect, false, menu);
+
+  TEST_ASSERT_EQUAL(static_cast<int>(AlarmState::Ringing), static_cast<int>(alarms.state()));
+  TEST_ASSERT_FALSE(radio.muted());  // nor was it taken as Radio's tap-to-mute
+
+  tap(Pins::MenuSelect, menu);  // a press that starts on the ALARM screen does count
+  TEST_ASSERT_EQUAL(static_cast<int>(AlarmState::Snoozed), static_cast<int>(alarms.state()));
+}
+
+// ---- Redrawing ----
+
+void test_home_redraws_when_the_hour_changes_but_the_minute_does_not() {
+  // Regression: the redraw check compared minute-of-hour only, so the clock
+  // jumping by exactly an hour (DST, a timezone change, Set Time) left the
+  // old time on screen for up to a minute.
+  AlarmClock alarms;
+  alarms.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  Adafruit_ST7789 tft(0, 0, 0);
+  TimezoneStore timezone;
+  timezone.begin();
+  TimeFormatStore timeFormat;
+  timeFormat.begin();
+  MenuSystem menu(tft, alarms, radio, nullptr, nullptr, timezone, timeFormat);
+  menu.begin();
+
+  DateTime before(2026, 8, 25, 7, 30, 10);
+  menu.update(before, "");
+  int frames = native_fake_frames_drawn();
+
+  menu.update(DateTime(2026, 8, 25, 7, 30, 11), "");
+  TEST_ASSERT_EQUAL(frames, native_fake_frames_drawn());  // nothing changed: no redraw
+
+  menu.update(DateTime(2026, 8, 25, 8, 30, 11), "");
+  TEST_ASSERT_EQUAL(frames + 1, native_fake_frames_drawn());
+}
+
+void test_two_menus_do_not_share_redraw_state() {
+  // Regression: "what did the last frame show" lived in function-local
+  // statics, shared by every MenuSystem -- so which tests passed depended
+  // on the order they ran in.
+  AlarmClock alarms;
+  alarms.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  Adafruit_ST7789 tft(0, 0, 0);
+  TimezoneStore timezone;
+  timezone.begin();
+  TimeFormatStore timeFormat;
+  timeFormat.begin();
+  MenuSystem menu(tft, alarms, radio, nullptr, nullptr, timezone, timeFormat);
+  menu.begin();
+
+  Adafruit_ST7789 tft2(0, 0, 0);
+  MenuSystem second(tft2, alarms, radio, nullptr, nullptr, timezone, timeFormat);
+  second.begin();
+
+  menu.update(kNow, "");
+  int frames = native_fake_frames_drawn();
+  second.update(kNow, "");  // identical content, but this one has drawn nothing yet
+
+  TEST_ASSERT_EQUAL(frames + 1, native_fake_frames_drawn());
 }
 
 int main(int argc, char **argv) {
@@ -879,5 +1114,12 @@ int main(int argc, char **argv) {
   RUN_TEST(test_set_time_with_no_rtc_does_not_crash);
   RUN_TEST(test_set_rtc_unavailable_skips_saving_even_with_a_non_null_rtc);
   RUN_TEST(test_timezone_screen_cycles_selection);
+  RUN_TEST(test_leaving_the_timezone_screen_unchanged_requests_nothing);
+  RUN_TEST(test_an_alarm_interrupting_the_timezone_screen_keeps_the_zone_picked);
+  RUN_TEST(test_set_time_saved_untouched_leaves_the_clock_alone);
+  RUN_TEST(test_set_time_changing_only_the_date_keeps_the_running_time);
+  RUN_TEST(test_a_hold_in_progress_when_the_alarm_starts_does_not_dismiss_it);
+  RUN_TEST(test_home_redraws_when_the_hour_changes_but_the_minute_does_not);
+  RUN_TEST(test_two_menus_do_not_share_redraw_state);
   return UNITY_END();
 }

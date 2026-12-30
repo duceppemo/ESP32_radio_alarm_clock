@@ -6,11 +6,13 @@
 #include "RadioTuner.h"
 #include "RegionStore.h"
 #include "SI4735.h"
+#include "TestClock.h"
 #include "WakeController.h"
 
 void setUp() {
   Preferences::resetAll();
   SI4735::resetSimulatedRssi();
+  SI4735::resetSimulatedSnr();
   SI4735::resetSimulatedPresent();
   native_fake_millis_value() = 0;
 }
@@ -24,6 +26,17 @@ void ring(AlarmClock &clock, const Alarm &alarm) {
   clock.setAlarm(0, alarm);
   clock.update(DateTime(2026, 8, 25, alarm.hour, alarm.minute, 0));
   TEST_ASSERT_EQUAL(static_cast<int>(AlarmState::Ringing), static_cast<int>(clock.state()));
+}
+
+// Runs the once-a-second tick through the dead-air check: the first reading
+// is taken DeadAirCheckDelaySeconds into the ring, and it takes
+// DeadAirSamples of them (one per tick) to give up on the station.
+void tickThroughDeadAirCheck(WakeController &wake) {
+  native_fake_millis_value() += AlarmConfig::DeadAirCheckDelaySeconds * 1000UL;
+  for (uint8_t i = 0; i < AlarmConfig::DeadAirSamples; i++) {
+    wake.tickSlow(DateTime(2026, 8, 25, 7, 0, AlarmConfig::DeadAirCheckDelaySeconds + i));
+    native_fake_millis_value() += 1000;
+  }
 }
 }  // namespace
 
@@ -216,11 +229,15 @@ void test_snoozing_a_radio_wake_does_not_degrade_the_next_rings_target() {
   TEST_ASSERT_TRUE(midRampVolume < 30);
 
   clock.snooze(ringTime);
-  wake.tickSlow(ringTime);  // endWake(Snoozed) mutes -- volume_ stays at the interrupted step
-  TEST_ASSERT_EQUAL(midRampVolume, radio.volume());
+  wake.tickSlow(ringTime);  // endWake(Snoozed): muted, and the live volume put back
+  TEST_ASSERT_TRUE(radio.muted());
+  // Regression: the interrupted ramp step used to be left as the live
+  // volume, so turning the radio on during the snooze played at that quiet
+  // step -- and one Vol- press then saved it as the real volume.
+  TEST_ASSERT_EQUAL(30, radio.volume());
 
   DateTime dueTime = ringTime + TimeSpan(0, 0, 9, 0);
-  clock.update(dueTime);
+  runClock(clock, ringTime, dueTime);
   native_fake_millis_value() = rampMs / 2 + 9UL * 60 * 1000;
   wake.tickSlow(dueTime);  // re-ring -> beginWake() recomputes the ramp target
 
@@ -279,7 +296,7 @@ void test_dismissing_after_dead_air_fallback_leaves_the_radio_muted() {
   sound.begin();
   WakeController wake(clock, radio, sound);
 
-  SI4735::setSimulatedRssi(2);  // below AlarmConfig::DeadAirRssiThreshold
+  SI4735::setSimulatedRssi(2);  // below RadioConfig::SeekRssiThreshold
 
   Alarm a;
   a.hour = 7;
@@ -291,12 +308,11 @@ void test_dismissing_after_dead_air_fallback_leaves_the_radio_muted() {
   ring(clock, a);
   wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 0));
 
-  native_fake_millis_value() = AlarmConfig::DeadAirCheckDelaySeconds * 1000UL;
-  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 5));
+  tickThroughDeadAirCheck(wake);
   TEST_ASSERT_TRUE(radio.muted());  // dead-air fallback triggered
 
   clock.dismiss();
-  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 6));
+  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 9));
 
   TEST_ASSERT_TRUE(radio.muted());  // must stay muted, not unmute back onto static
 }
@@ -312,7 +328,7 @@ void test_radio_wake_falls_back_to_tone_on_dead_air() {
   sound.begin();
   WakeController wake(clock, radio, sound);
 
-  SI4735::setSimulatedRssi(2);  // below AlarmConfig::DeadAirRssiThreshold
+  SI4735::setSimulatedRssi(2);  // below RadioConfig::SeekRssiThreshold
 
   Alarm a;
   a.hour = 7;
@@ -324,13 +340,86 @@ void test_radio_wake_falls_back_to_tone_on_dead_air() {
   ring(clock, a);
   wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 0));
 
-  native_fake_millis_value() = AlarmConfig::DeadAirCheckDelaySeconds * 1000UL;
-  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 5));
+  tickThroughDeadAirCheck(wake);
 
   TEST_ASSERT_TRUE(radio.muted());
   TEST_ASSERT_TRUE(sound.active());
   TEST_ASSERT_EQUAL(static_cast<int>(AlarmSound::Tone::ClassicBeep),
                      static_cast<int>(sound.currentTone()));
+}
+
+void test_radio_wake_falls_back_on_static_that_reads_as_a_strong_signal() {
+  // Regression: the check used to look at RSSI alone, against a threshold
+  // (5) far below what an empty FM channel reads on this board -- static
+  // never tripped it. It now uses the same RSSI *and* SNR test as seek.
+  AlarmClock clock;
+  clock.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  AlarmSound sound;
+  sound.begin();
+  WakeController wake(clock, radio, sound);
+
+  SI4735::setSimulatedRssi(30);  // plenty of RF energy...
+  SI4735::setSimulatedSnr(0);    // ...none of it a station
+
+  Alarm a;
+  a.hour = 7;
+  a.minute = 0;
+  a.enabled = true;
+  a.daysMask = 0b1111111;
+  a.wakeSource = WakeSource::Radio;
+
+  ring(clock, a);
+  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 0));
+  tickThroughDeadAirCheck(wake);
+
+  TEST_ASSERT_TRUE(radio.muted());
+  TEST_ASSERT_TRUE(sound.active());
+}
+
+void test_one_bad_signal_reading_does_not_abandon_the_station() {
+  // A single reading can catch a fade or a quiet passage. It takes
+  // DeadAirSamples in a row; any good one settles it.
+  AlarmClock clock;
+  clock.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  AlarmSound sound;
+  sound.begin();
+  WakeController wake(clock, radio, sound);
+
+  Alarm a;
+  a.hour = 7;
+  a.minute = 0;
+  a.enabled = true;
+  a.daysMask = 0b1111111;
+  a.wakeSource = WakeSource::Radio;
+
+  ring(clock, a);
+  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 0));
+
+  SI4735::setSimulatedRssi(2);
+  native_fake_millis_value() += AlarmConfig::DeadAirCheckDelaySeconds * 1000UL;
+  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 5));  // first reading: bad
+  TEST_ASSERT_FALSE(sound.active());
+
+  SI4735::resetSimulatedRssi();
+  native_fake_millis_value() += 1000;
+  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 6));  // second: fine -- settled
+
+  SI4735::setSimulatedRssi(2);  // a later fade is not this check's business
+  for (uint8_t i = 0; i < 5; i++) {
+    native_fake_millis_value() += 1000;
+    wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 7 + i));
+  }
+
+  TEST_ASSERT_FALSE(radio.muted());
+  TEST_ASSERT_FALSE(sound.active());
 }
 
 void test_radio_wake_does_not_fall_back_with_good_signal() {
@@ -344,7 +433,7 @@ void test_radio_wake_does_not_fall_back_with_good_signal() {
   sound.begin();
   WakeController wake(clock, radio, sound);
 
-  // Default simulated RSSI (50) is well above the threshold.
+  // The default simulated signal is well above both thresholds.
 
   Alarm a;
   a.hour = 7;
@@ -356,8 +445,7 @@ void test_radio_wake_does_not_fall_back_with_good_signal() {
   ring(clock, a);
   wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 0));
 
-  native_fake_millis_value() = AlarmConfig::DeadAirCheckDelaySeconds * 1000UL;
-  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 5));
+  tickThroughDeadAirCheck(wake);
 
   TEST_ASSERT_FALSE(radio.muted());
   TEST_ASSERT_FALSE(sound.active());
@@ -540,7 +628,7 @@ void test_snoozing_ends_wake_and_re_ring_restarts_the_ramp() {
   TEST_ASSERT_TRUE(radio.muted());
 
   DateTime dueTime = ringTime + TimeSpan(0, 0, 9, 0);
-  clock.update(dueTime);
+  runClock(clock, ringTime, dueTime);
   TEST_ASSERT_EQUAL(static_cast<int>(AlarmState::Ringing), static_cast<int>(clock.state()));
 
   wake.tickSlow(dueTime);  // new ring -> beginWake() again, ramp restarts
@@ -581,6 +669,165 @@ void test_snooze_press_mutes_the_radio_immediately_via_tick_fast() {
   TEST_ASSERT_TRUE(radio.muted());
 }
 
+void test_an_unanswered_radio_alarm_goes_quiet_at_the_timeout() {
+  // Regression: the AutoDismissMinutes timeout ended a radio wake exactly
+  // like a real dismiss -- restore the volume, unmute -- so an alarm going
+  // off in an empty house "timed out" into the radio playing at full
+  // volume indefinitely.
+  AlarmClock clock;
+  clock.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  AlarmSound sound;
+  sound.begin();
+  WakeController wake(clock, radio, sound);
+
+  radio.setVolume(30);
+
+  Alarm a;
+  a.hour = 7;
+  a.minute = 0;
+  a.enabled = true;
+  a.daysMask = 0b1111111;
+  a.wakeSource = WakeSource::Radio;
+
+  ring(clock, a);
+  DateTime ringTime(2026, 8, 25, 7, 0, 0);
+  wake.tickSlow(ringTime);
+  TEST_ASSERT_FALSE(radio.muted());
+
+  DateTime timeout = ringTime + TimeSpan(0, 0, AlarmConfig::AutoDismissMinutes, 0);
+  runClock(clock, ringTime, timeout);
+  TEST_ASSERT_EQUAL(static_cast<int>(AlarmState::Idle), static_cast<int>(clock.state()));
+  wake.tickSlow(timeout);
+
+  TEST_ASSERT_TRUE(radio.muted());
+  TEST_ASSERT_EQUAL(30, radio.volume());  // ready at the real volume for whoever turns it on next
+}
+
+void test_dismissing_mid_ramp_uses_the_volume_as_it_is_now() {
+  // Regression: endWake() restored the target captured when the ring began,
+  // undoing a volume change made from the dashboard during the ring.
+  AlarmClock clock;
+  clock.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  AlarmSound sound;
+  sound.begin();
+  WakeController wake(clock, radio, sound);
+
+  radio.setVolume(30);
+
+  Alarm a;
+  a.hour = 7;
+  a.minute = 0;
+  a.enabled = true;
+  a.daysMask = 0b1111111;
+  a.wakeSource = WakeSource::Radio;
+
+  ring(clock, a);
+  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 0));
+
+  radio.setVolume(20);  // the dashboard slider, mid-ring
+  clock.dismiss();
+  wake.tickSlow(DateTime(2026, 8, 25, 7, 0, 2));
+
+  TEST_ASSERT_EQUAL(20, radio.volume());
+  TEST_ASSERT_FALSE(radio.muted());
+}
+
+void test_a_tone_alarm_takes_over_from_a_radio_alarm_still_ringing() {
+  // AlarmClock lets a second alarm pre-empt the first without ever leaving
+  // Ringing, so there is no Idle in between for this controller to see --
+  // it has to notice the new ring by its serial and start over.
+  AlarmClock clock;
+  clock.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  AlarmSound sound;
+  sound.begin();
+  WakeController wake(clock, radio, sound);
+
+  radio.setVolume(30);
+
+  Alarm first;
+  first.hour = 7;
+  first.minute = 0;
+  first.enabled = true;
+  first.daysMask = 0b1111111;
+  first.wakeSource = WakeSource::Radio;
+  Alarm backup = first;
+  backup.minute = 1;
+  backup.wakeSource = WakeSource::Chime;
+  clock.setAlarm(1, backup);
+
+  ring(clock, first);
+  DateTime ringTime(2026, 8, 25, 7, 0, 0);
+  wake.tickSlow(ringTime);
+  TEST_ASSERT_EQUAL(AlarmConfig::WakeRampStartVolume, radio.volume());
+
+  DateTime backupTime(2026, 8, 25, 7, 1, 0);
+  runClock(clock, ringTime, backupTime);
+  TEST_ASSERT_EQUAL(1, clock.ringingAlarmIndex());
+  native_fake_millis_value() = 60000;
+  wake.tickFast();
+
+  TEST_ASSERT_TRUE(sound.active());
+  TEST_ASSERT_EQUAL(static_cast<int>(AlarmSound::Tone::Chime),
+                     static_cast<int>(sound.currentTone()));
+  TEST_ASSERT_TRUE(radio.muted());
+  TEST_ASSERT_EQUAL(30, radio.volume());  // the abandoned ramp's quiet step is not left behind
+
+  clock.dismiss();
+  wake.tickFast();
+  TEST_ASSERT_FALSE(sound.active());
+}
+
+void test_a_radio_alarm_takes_over_from_a_tone_alarm_still_ringing() {
+  AlarmClock clock;
+  clock.begin();
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  AlarmSound sound;
+  sound.begin();
+  WakeController wake(clock, radio, sound);
+
+  radio.setVolume(30);
+
+  Alarm first;
+  first.hour = 7;
+  first.minute = 0;
+  first.enabled = true;
+  first.daysMask = 0b1111111;
+  first.wakeSource = WakeSource::ClassicBeep;
+  Alarm backup = first;
+  backup.minute = 1;
+  backup.wakeSource = WakeSource::Radio;
+  clock.setAlarm(1, backup);
+
+  ring(clock, first);
+  DateTime ringTime(2026, 8, 25, 7, 0, 0);
+  wake.tickSlow(ringTime);
+  TEST_ASSERT_TRUE(sound.active());
+
+  DateTime backupTime(2026, 8, 25, 7, 1, 0);
+  runClock(clock, ringTime, backupTime);
+  native_fake_millis_value() = 60000;
+  wake.tickSlow(backupTime);
+
+  TEST_ASSERT_FALSE(sound.active());  // the beep stops...
+  TEST_ASSERT_FALSE(radio.muted());   // ...and the radio ramp starts
+  TEST_ASSERT_EQUAL(AlarmConfig::WakeRampStartVolume, radio.volume());
+}
+
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
@@ -593,6 +840,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_beginning_a_radio_wake_cancels_a_pending_sleep_timer);
   RUN_TEST(test_dismissing_after_dead_air_fallback_leaves_the_radio_muted);
   RUN_TEST(test_radio_wake_falls_back_to_tone_on_dead_air);
+  RUN_TEST(test_radio_wake_falls_back_on_static_that_reads_as_a_strong_signal);
+  RUN_TEST(test_one_bad_signal_reading_does_not_abandon_the_station);
   RUN_TEST(test_radio_wake_does_not_fall_back_with_good_signal);
   RUN_TEST(test_beep_wake_mutes_radio_and_starts_tone_immediately);
   RUN_TEST(test_chime_wake_selects_the_chime_tone);
@@ -601,5 +850,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_dismissing_a_tone_wake_stops_immediately_via_tick_fast);
   RUN_TEST(test_snoozing_ends_wake_and_re_ring_restarts_the_ramp);
   RUN_TEST(test_snooze_press_mutes_the_radio_immediately_via_tick_fast);
+  RUN_TEST(test_an_unanswered_radio_alarm_goes_quiet_at_the_timeout);
+  RUN_TEST(test_dismissing_mid_ramp_uses_the_volume_as_it_is_now);
+  RUN_TEST(test_a_tone_alarm_takes_over_from_a_radio_alarm_still_ringing);
+  RUN_TEST(test_a_radio_alarm_takes_over_from_a_tone_alarm_still_ringing);
   return UNITY_END();
 }

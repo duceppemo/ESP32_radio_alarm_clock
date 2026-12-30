@@ -2,18 +2,19 @@
 
 #include <Arduino.h>
 
-// Bump manually on every release-worthy change (no build-time git/CI wiring
-// for this yet). Shown on the TFT boot screen (main.cpp) so a given unit's
-// running build is identifiable at a glance without a serial connection.
-constexpr const char *FirmwareVersion = "0.2.0";
+// Bump manually on every release-worthy change. Shown on the TFT boot screen
+// (main.cpp) so a given unit's running build is identifiable at a glance
+// without a serial connection. The release workflow refuses to publish a
+// tag that doesn't match this.
+constexpr const char *FirmwareVersion = "0.2.1";
 
 // ---------------------------------------------------------------------------
-// Pin assignments off the shared I2C bus (see docs/wiring-diagram.html).
+// Pin assignments off the shared I2C bus (see the README's wiring table).
 // All confirmed on real hardware: RadioReset, SnoozeButton, VolumeUp,
 // VolumeDown, AmpMute and Buzzer are wired and working as assigned below.
 //
 // Two independent, non-overlapping audio paths:
-//   - FM/AM playback: SI4730 (analog audio out) -> amp -> speaker. Pure
+//   - FM playback: SI4730 (analog audio out) -> amp -> speaker. Pure
 //     analog, wired straight to each other -- the ESP32 is never in this
 //     signal path, only on I2C to send tune/volume commands to the SI4730.
 //   - Alarm tones (AlarmSound): ESP32 -> piezo buzzer on Pins::Buzzer via
@@ -56,18 +57,34 @@ constexpr uint16_t WakeRampSeconds = 30;
 constexpr uint8_t WakeRampStartVolume = 4;
 
 // If waking via radio, how long to let it ramp before checking for a
-// station; below this RSSI it's treated as dead air and AlarmSound takes
-// over instead. The threshold hasn't been tuned against real stations yet
-// -- RadioConfig::SeekRssiThreshold's comment has the measured Sig range
-// (16-29 for "decent" stations) to calibrate against if it misfires.
+// station. "A station" means the same thing it does to a seek -- RSSI and
+// SNR both at or above RadioConfig's SeekRssiThreshold/SeekSnrThreshold
+// (see RadioTuner::hasUsableSignal()) -- so a station a seek was willing to
+// stop on is never then written off as dead air; it used to be judged on
+// RSSI alone against a stricter number. It takes DeadAirSamples readings in
+// a row, one second apart, all failing that test before AlarmSound takes
+// over: a single reading can catch a momentary fade.
 constexpr uint16_t DeadAirCheckDelaySeconds = 5;
-constexpr uint8_t DeadAirRssiThreshold = 10;
+constexpr uint8_t DeadAirSamples = 3;
 
 // A ring nobody answers (not home, slept through it in another room) stops
 // on its own after this long, rather than blaring until someone finds it --
 // same as a commercial clock's auto-off. Measured per ring: a snooze that
 // re-rings gets a fresh window.
 constexpr uint16_t AutoDismissMinutes = 60;
+
+// AlarmClock::update() is called once a second. Two calls further apart
+// than this (or going backwards) mean the clock was stepped -- DST, an NTP
+// correction, Set Time -- rather than that much time having passed.
+constexpr uint8_t MaxTickSeconds = 10;
+// How far a step can move the clock and still be treated as a continuation
+// of the same day's schedule: minutes skipped by a forward step this size
+// or smaller are still checked for alarms (an alarm at 02:30 on the night
+// the clocks go forward rings at 03:00 instead of not at all), and minutes
+// repeated by a backward step this size or smaller are not checked twice.
+// 90 covers a DST hour with margin. A bigger step is someone setting the
+// clock, and no alarms are fired or suppressed on its account.
+constexpr uint8_t CatchUpMinutes = 90;
 }  // namespace AlarmConfig
 
 namespace RadioConfig {
@@ -109,14 +126,16 @@ constexpr uint16_t SeekSnrThreshold = 3;
 // How long to let RSSI/SNR settle after tuning to each candidate frequency
 // during a software seek, before trusting the reading -- a guess (common
 // in community SI4735 seek implementations), not measured against real
-// AGC/AFC settle time on this specific board.
+// AGC/AFC settle time on this specific board. The library's own
+// setFrequency() also blocks for about 30ms, so each candidate really
+// costs about twice this.
 constexpr uint16_t SeekSettleMs = 30;
 
 // Bounded stand-ins for the PU2CLR SI4735 library's own waitToSend()/
 // getRdsStatus() retry timing (300us/poll, matching the library's
 // MIN_DELAY_WAIT_SEND_LOOP) -- capped rather than unbounded, since an
 // unbounded version of this exact call is what froze the whole device once
-// already (see RadioTuner::readRdsGroupSafely()). Guesses at reasonable
+// already (see RadioTuner::readRdsStatus()). Guesses at reasonable
 // ceilings, not measured against real broadcast timing.
 constexpr uint16_t RdsCtsPollDelayUs = 300;
 constexpr uint8_t RdsMaxCtsPolls = 50;  // ~15ms worst case
@@ -143,11 +162,12 @@ constexpr uint32_t SettingsFlushDelayMs = 1000;
 // alarm is ringing and the radio is on -- see SnoozeController.
 constexpr uint16_t DefaultSleepTimerMinutes = 30;
 
-// RDS Clock Time fallback sync (see RadioTuner::updateRdsSync()) -- only
-// runs while the radio is muted/idle and NTP hasn't synced. Interval/window
-// are unverified against real broadcast RDS timing (same caveat as
-// DeadAirRssiThreshold below): CT groups aren't guaranteed to repeat often,
-// so the window errs generous since this only ever runs in the background.
+// RDS Clock Time fallback sync (see RadioTuner::updateRdsSync()) --
+// currently disabled, so these are unused. As designed it only runs while
+// the radio is muted/idle and NTP hasn't synced. Interval/window are
+// unverified against real broadcast RDS timing: CT groups aren't
+// guaranteed to repeat often, so the window errs generous since this only
+// ever runs in the background.
 constexpr uint32_t RdsFallbackIntervalMs = 30UL * 60 * 1000;  // 30 min between attempts
 constexpr uint32_t RdsFallbackWindowMs = 60UL * 1000;         // listen up to 60s per attempt
 
@@ -188,6 +208,13 @@ constexpr int32_t NtpAdjustThresholdSeconds = 2;
 // begin(), so without this the device would otherwise stay disconnected
 // (silently failing every NTP resync) until manually power-cycled.
 constexpr uint32_t WifiReconnectIntervalMs = 30UL * 1000;
+
+// How long a dashboard request waits for the shared state lock (see
+// StateLock.h) before giving up with a 503. Request handlers run on
+// AsyncTCP's task, which sits under the 5s task watchdog -- waiting
+// forever there meant that anything holding the lock too long rebooted the
+// device the moment a dashboard tab polled.
+constexpr uint32_t RouteLockTimeoutMs = 2000;
 
 // While stuck on the setup AP *with* stored credentials -- the boot-time
 // join failed, typically because the router was still coming back up after

@@ -39,10 +39,10 @@ class WakeController {
   // newState is where AlarmClock landed after leaving Ringing -- Snoozed or
   // Idle -- so a radio wake can be handled differently for each: snoozing
   // should go quiet (the user is going back to sleep), while a real dismiss
-  // restores the radio to its normal volume so it keeps playing as ambient
-  // listening now that the user is up. Both currently reach here the same
-  // way (detectRingTransition() only tracks Ringing vs not), so this needs
-  // the actual landing state to tell them apart.
+  // leaves the radio playing at its normal volume as ambient listening now
+  // that the user is up. A ring that timed out unanswered also lands on
+  // Idle but goes quiet -- see the .cpp. Every case puts the live volume
+  // back to the saved one.
   void endWake(AlarmState newState);
 
   AlarmClock &alarms_;
@@ -50,12 +50,14 @@ class WakeController {
   AlarmSound &sound_;
 
   AlarmState lastState_ = AlarmState::Idle;
+  uint16_t lastRingSerial_ = 0;  // AlarmClock::ringSerial() as of the last check
   bool wakeActive_ = false;
   WakeSource lastWakeSource_ = WakeSource::Radio;
 
   uint32_t wakeStartMs_ = 0;
   uint8_t rampTargetVolume_ = RadioConfig::DefaultVolume;
   bool deadAirChecked_ = false;
+  uint8_t deadAirMisses_ = 0;  // consecutive no-signal readings so far this ring
   // True once the dead-air fallback has muted the radio and started the
   // beep tone for the current ring -- endWake() checks this so dismissing
   // afterward doesn't unmute back onto whatever silence/static the station

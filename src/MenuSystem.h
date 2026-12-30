@@ -27,8 +27,8 @@ constexpr int16_t kMenuScreenHeight = 135;
 // selects/confirms (short press) or backs out a level (long press).
 class MenuSystem {
  public:
-  // rtc may be null (e.g. before the RTC is wired up) -- the Set Time
-  // screen still displays but saving silently does nothing.
+  // rtc may be null -- the Set Time screen still displays, with a warning
+  // that it won't save.
   MenuSystem(Adafruit_ST7789 &tft, AlarmClock &alarms, RadioTuner &radio, BatteryMonitor *battery,
              RTC_DS3231 *rtc, TimezoneStore &timezone, TimeFormatStore &timeFormat);
 
@@ -49,9 +49,10 @@ class MenuSystem {
   void setRtcAvailable(bool available) { rtcAvailable_ = available; }
 
   // True exactly once after the user selects "Sync Now" on the Date & Time
-  // screen -- MenuSystem has no reference to WebDashboard (nothing else
-  // here needs one), so main.cpp's loop() polls this each iteration and,
-  // if set, triggers the actual NTP resync itself.
+  // screen, or leaves the Timezone screen with a different zone chosen --
+  // MenuSystem has no reference to WebDashboard (nothing else here needs
+  // one), so main.cpp's loop() polls this each iteration and, if set,
+  // triggers the actual NTP resync (which also applies the timezone) itself.
   bool consumeNtpSyncRequest() {
     bool requested = ntpSyncRequested_;
     ntpSyncRequested_ = false;
@@ -62,10 +63,10 @@ class MenuSystem {
   void handleInput(const DateTime &now);
   void render(const DateTime &now, const String &wifiStatusLine);
   // Faked bold: draws the classic bitmap font twice, offset by one pixel, so
-  // strokes overlap and thicken. Used only where digit alignment matters
-  // (the Home clock) or a string might be too long for a real font at a
-  // legible size (the Timezone screen's label). Leaves canvas_'s cursor at
-  // (x, y) (the first draw's position), same as a single print() would.
+  // strokes overlap and thicken. Used where columns of digits should line
+  // up (the Radio screen) or a string might be too long for a real font at
+  // a legible size (the Timezone screen's label). Leaves canvas_'s cursor
+  // at (x, y) (the first draw's position), same as a single print() would.
   void printBold(int16_t x, int16_t y, const char *text);
   // Draws `text` in a real bold proportional font (FreeSansBold9pt7b) with
   // its visual top-left at (x, yTop). Used for every screen's title.
@@ -100,8 +101,7 @@ class MenuSystem {
   void drawAlarmStatusIcon(int16_t x, int16_t y, bool anyEnabled, bool snoozing);
 
   // One rounded-square app-icon-style badge for Home's bottom nav row:
-  // colored background, a simple glyph, brightened plus a border when
-  // focused.
+  // colored background, a simple glyph, plus a white border when focused.
   void drawAppIcon(int16_t x, int16_t y, IconGlyph glyph, uint16_t bgColor, bool focused);
 
   void renderHome(const DateTime &now);
@@ -112,12 +112,18 @@ class MenuSystem {
   void renderSetTime();
   void renderTimezone();
 
+  // Stores the Timezone screen's working copy, if it differs, and asks for
+  // it to be applied -- see consumeNtpSyncRequest().
+  void commitTimezone();
+  // A hash of everything the current screen displays that can change
+  // without a button press -- render() redraws when it does.
+  uint32_t renderSignature(const DateTime &now, const String &wifiStatusLine) const;
+
   Adafruit_ST7789 &tft_;
   // Every render draws into this off-screen buffer first, then render()
   // blits the whole finished frame to tft_ in one shot -- drawing straight
   // to tft_ (the previous approach) meant a fillScreen() + incremental
-  // redraw was visibly flashing black on every refresh, including the
-  // once-a-second live clock tick on Home.
+  // redraw was visibly flashing black on every refresh.
   GFXcanvas16 canvas_{kMenuScreenWidth, kMenuScreenHeight};
   AlarmClock &alarms_;
   RadioTuner &radio_;
@@ -128,8 +134,8 @@ class MenuSystem {
   TimeFormatStore &timeFormat_;
 
   DebouncedButton select_{Pins::MenuSelect};
-  // This board's D1/D2 are wired active-high (external pull-down) -- the
-  // opposite of D0 and every other button in this project.
+  // This board's D1/D2 read HIGH when pressed -- the opposite of D0 and
+  // every other button in this project. See begin() for their pull-down.
   DebouncedButton up_{Pins::MenuUp, /*activeHigh=*/true};
   DebouncedButton down_{Pins::MenuDown, /*activeHigh=*/true};
 
@@ -151,9 +157,22 @@ class MenuSystem {
   uint8_t editingDay_ = 1;     // 1-31, clamped to the actual month length
   uint8_t editingHour_ = 0;
   uint8_t editingMinute_ = 0;
+  // Whether any of Year/Month/Day, or of Hour/Minute, was actually changed
+  // -- Save only writes the halves that were.
+  bool editedDate_ = false;
+  bool editedTime_ = false;
+  // Working copy while on the Timezone screen, stored on leaving it.
+  uint8_t editingTimezone_ = 0;
   bool wifiOnline_ = true;         // see update()'s wifiOnline parameter
   bool ntpSyncRequested_ = false;  // see consumeNtpSyncRequest()
   bool dirty_ = true;              // forces a redraw on the next update()
+  // render()'s own bookkeeping: what the last drawn frame showed, and when
+  // the Radio screen's signal readout was last refreshed.
+  uint32_t lastRenderSignature_ = 0;
+  uint32_t lastRadioSignalRefreshMs_ = 0;
+  // For catching the moment a ring starts -- see update().
+  bool wasRinging_ = false;
+  bool swallowSelectPress_ = false;
 
   uint32_t selectPressedAtMs_ = 0;
   // Set the instant a long press fires (while select_ is still held down),

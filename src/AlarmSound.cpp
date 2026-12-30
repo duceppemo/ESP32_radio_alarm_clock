@@ -10,7 +10,7 @@ constexpr AlarmSound::Step kBeepPattern[] = {
 };
 
 // Gentle ascending A-major triad ("ding-ding-dong"), then a pause -- a
-// softer wake, and a friendlier dead-air fallback than a flat buzz.
+// softer wake than the beep. (The dead-air fallback always uses the beep.)
 constexpr AlarmSound::Step kChimePattern[] = {
     {880, 150},   // A5
     {0, 50},
@@ -26,10 +26,7 @@ constexpr size_t arraySize(const T (&)[N]) {
 }
 }  // namespace
 
-bool AlarmSound::begin() {
-  pinMode(Pins::Buzzer, OUTPUT);
-  return true;
-}
+void AlarmSound::begin() { pinMode(Pins::Buzzer, OUTPUT); }
 
 void AlarmSound::start(Tone tone) {
   tone_ = tone;

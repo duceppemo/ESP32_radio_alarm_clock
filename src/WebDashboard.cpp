@@ -64,6 +64,28 @@ WakeSource wakeSourceFromName(const String &name) {
   if (name == "chime") return WakeSource::Chime;
   return WakeSource::Radio;
 }
+
+void sendOk(AsyncWebServerRequest *request) {
+  request->send(200, "application/json", "{\"ok\":true}");
+}
+
+// message must be a plain literal -- it goes into the JSON unescaped.
+void sendError(AsyncWebServerRequest *request, int code, const char *message) {
+  request->send(code, "application/json",
+                String("{\"ok\":false,\"error\":\"") + message + "\"}");
+}
+
+// An integer field, range-checked as an int *before* it is narrowed to the
+// uint8_t/uint16_t the setters take. Casting first let 256 through as 0
+// and 300 as 44, with an "ok" reply. False if the field is missing, not an
+// integer, or out of range.
+bool readInt(JsonVariantConst field, int low, int high, int &out) {
+  if (!field.is<int>()) return false;
+  int value = field.as<int>();
+  if (value < low || value > high) return false;
+  out = value;
+  return true;
+}
 }  // namespace
 
 WebDashboard::WebDashboard(AlarmClock &alarms, RadioTuner &radio, RTC_DS3231 *rtc,
@@ -80,8 +102,8 @@ WebDashboard::WebDashboard(AlarmClock &alarms, RadioTuner &radio, RTC_DS3231 *rt
 void WebDashboard::begin() {
   loadOrCreateAdminCredentials();
   // OTA (firmware flashing) is the highest-risk action here, so it's always
-  // gated -- unlike the rest of the dashboard, which skips auth in AP mode
-  // (see requireAuth()).
+  // gated -- unlike the rest of the dashboard, which skips auth during
+  // first-time setup (see requireAuth()).
   ElegantOTA.setAuth(adminUsername_.c_str(), adminPassword_.c_str());
 
   loadWifiCredentials(staSsid_, staPassword_);
@@ -110,6 +132,18 @@ void WebDashboard::update() {
       if (staRetryInFlight_ && WiFi.status() == WL_CONNECTED) {
         Serial.println("Joined the stored network from AP mode");
         becomeStation();
+      } else if (WiFi.softAPgetStationNum() > 0) {
+        // Someone has joined the setup AP -- most likely to enter corrected
+        // credentials. A station join attempt scans channels and drags the
+        // AP's channel along with it, which tends to drop that client, so
+        // hold the retries off for as long as they're connected. (Not
+        // confirmed on hardware that it does drop them; this is the
+        // cautious reading.)
+        if (staRetryInFlight_) {
+          WiFi.disconnect();
+          staRetryInFlight_ = false;
+        }
+        lastStaRetryMs_ = millis();
       } else if (millis() - lastStaRetryMs_ >= NetConfig::StaRetryIntervalMs) {
         // Non-blocking, alongside the AP -- see StaRetryIntervalMs. The
         // WiFi stack keeps trying to associate on its own after this; the
@@ -130,9 +164,14 @@ void WebDashboard::update() {
       WiFi.reconnect();
     }
 
-    if (ntpSyncRequested_) {
+    // A timezone change reaches here from several places (this dashboard's
+    // own routes, a settings import, the on-device Timezone screen), and
+    // only some of them also raise the sync request -- so watch the
+    // selection itself. Until startSntp() hands the new rule to libc, the
+    // RTC keeps being corrected to the *old* zone's local time.
+    if (ntpSyncRequested_ || timezone_.index() != appliedTimezoneIndex_) {
       ntpSyncRequested_ = false;
-      startSntp();  // re-applies the TZ rule too, in case that's what changed
+      startSntp();  // applies the TZ rule
       lastNtpCheckMs_ = millis();
       reconcileRtcWithNtp();
     } else if (millis() - lastNtpCheckMs_ >= NetConfig::NtpCheckIntervalMs) {
@@ -160,6 +199,7 @@ void WebDashboard::startSntp() {
   // for anything -- the sync lands in onSntpSynced() whenever the server
   // answers, and reconcileRtcWithNtp() picks it up from there.
   configTzTime(timezone_.posixString(), NetConfig::NtpServer);
+  appliedTimezoneIndex_ = timezone_.index();
 }
 
 bool WebDashboard::ntpLocalTime(DateTime &out) const {
@@ -172,8 +212,14 @@ bool WebDashboard::ntpLocalTime(DateTime &out) const {
 
 bool WebDashboard::currentTime(DateTime &out) const {
   if (rtc_ && rtcAvailable_) {
-    out = rtc_->now();
-    return true;
+    // The DS3231 driver doesn't report a failed read -- it decodes whatever
+    // bytes it was left with. isValid() rejects the impossible dates that
+    // produces.
+    DateTime t = rtc_->now();
+    if (t.isValid()) {
+      out = t;
+      return true;
+    }
   }
   return ntpLocalTime(out);
 }
@@ -196,10 +242,10 @@ String WebDashboard::statusLine() const {
   // already holds one (see StateLock.h / WebDashboard::update()).
   if (apMode_) {
     // The AP itself is open (see startAccessPoint() -- no join password),
-    // but the dashboard behind it still needs the admin login. That's
-    // otherwise only shown on the AP-mode web page itself, which requires
-    // a phone/laptop already joined to the AP to see -- surfacing it here
-    // too means the on-device screen alone is enough to get in.
+    // but the dashboard behind it needs the admin login for /update always,
+    // and for everything once the device has been set up. The web page
+    // only shows it during first-time setup -- this screen is the one place
+    // it can always be read, and reading it takes being at the device.
     return String("AP: ") + NetConfig::ApSsid + "\n" + WiFi.softAPIP().toString() + "\nUser: " +
            adminUsername_ + "\nPass: " + adminPassword_;
   }
@@ -225,10 +271,10 @@ void WebDashboard::startAccessPoint() {
 
 void WebDashboard::registerRoutes() {
   server_.on("/", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/false)) return;
     // Streamed in library-chosen chunks (see AwsResponseFiller) instead of
-    // handed to send() as one ~13KB buffer -- serving a static page this
+    // handed to send() as one ~20KB buffer -- serving a static page this
     // size in a single copy is a documented source of async_tcp task
     // watchdog reboots in this library family (me-no-dev/ESPAsyncWebServer
     // #634, #1007 and similar); this is the same issue reducing the
@@ -244,64 +290,64 @@ void WebDashboard::registerRoutes() {
   });
 
   server_.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/false)) return;
     request->send(200, "application/json", buildStatusJson());
   });
 
   server_.on("/api/radio", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/false)) return;
     request->send(200, "application/json", buildRadioJson());
   });
 
   server_.on("/api/alarms", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/false)) return;
     request->send(200, "application/json", buildAlarmsJson());
   });
 
   server_.on("/api/settings", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/false)) return;
     request->send(200, "application/json", buildSettingsJson());
   });
 
   server_.on("/api/timezone", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/false)) return;
     request->send(200, "application/json", buildTimezoneJson());
   });
 
   server_.on("/api/security", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/false)) return;
     request->send(200, "application/json", buildSecurityJson());
   });
 
   server_.on("/api/alarm/snooze", HTTP_POST, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/true)) return;
     DateTime now;
     if (currentTime(now)) alarms_.snooze(now);
-    request->send(200, "application/json", "{\"ok\":true}");
+    sendOk(request);
   });
 
   server_.on("/api/alarm/dismiss", HTTP_POST, [this](AsyncWebServerRequest *request) {
-    StateLock lock;
-    if (!requireAuth(request)) return;
+    StateLock lock(NetConfig::RouteLockTimeoutMs);
+    if (!admit(request, lock, /*changesState=*/true)) return;
     alarms_.dismiss();
-    request->send(200, "application/json", "{\"ok\":true}");
+    sendOk(request);
   });
 
   auto *wifiHandler = new AsyncCallbackJsonWebHandler(
       "/api/wifi", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        StateLock lock;
-        if (!requireAuth(request)) return;
+        StateLock lock(NetConfig::RouteLockTimeoutMs);
+        if (!admit(request, lock, /*changesState=*/true)) return;
         String ssid = json["ssid"] | "";
         String password = json["password"] | "";
         if (ssid.isEmpty()) {
-          request->send(400, "application/json", "{\"ok\":false,\"error\":\"ssid required\"}");
+          sendError(request, 400, "ssid required");
           return;
         }
         saveWifiCredentials(ssid, password);
@@ -314,34 +360,62 @@ void WebDashboard::registerRoutes() {
 
   auto *securityHandler = new AsyncCallbackJsonWebHandler(
       "/api/security", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        StateLock lock;
-        if (!requireAuth(request)) return;
+        StateLock lock(NetConfig::RouteLockTimeoutMs);
+        if (!admit(request, lock, /*changesState=*/true)) return;
         String username = json["username"] | "";
         String password = json["password"] | "";
         if (username.isEmpty() || password.isEmpty()) {
-          request->send(400, "application/json",
-                        "{\"ok\":false,\"error\":\"username and password required\"}");
+          sendError(request, 400, "username and password required");
           return;
         }
         saveAdminCredentials(username, password);
-        request->send(200, "application/json", "{\"ok\":true}");
+        sendOk(request);
       });
   securityHandler->setMethod(HTTP_POST);
   server_.addHandler(securityHandler);
 
+  // Registered before the /api/alarms handler below, and it has to be: a
+  // handler's path also matches everything underneath it, and handlers are
+  // tried in registration order -- the other way round, /api/alarms took
+  // this request, found no "index" in it and answered "invalid index".
+  // Not under /api/alarm/... (that's the snooze-now action route above) or
+  // folded into /api/alarms (that's per-alarm, index-addressed) -- this is
+  // the one global snooze-length setting, same shape as /api/timezone.
+  auto *snoozeMinutesHandler = new AsyncCallbackJsonWebHandler(
+      "/api/alarms/snooze-minutes", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+        StateLock lock(NetConfig::RouteLockTimeoutMs);
+        if (!admit(request, lock, /*changesState=*/true)) return;
+        int minutes;
+        if (!readInt(json["minutes"], AlarmConfig::MinSnoozeMinutes,
+                     AlarmConfig::MaxSnoozeMinutes, minutes)) {
+          sendError(request, 400, "minutes must be 1-60");
+          return;
+        }
+        alarms_.setSnoozeMinutes((uint8_t)minutes);
+        sendOk(request);
+      });
+  snoozeMinutesHandler->setMethod(HTTP_POST);
+  server_.addHandler(snoozeMinutesHandler);
+
   auto *alarmHandler = new AsyncCallbackJsonWebHandler(
       "/api/alarms", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        StateLock lock;
-        if (!requireAuth(request)) return;
-        int index = json["index"] | -1;
-        if (index < 0 || index >= AlarmClock::count()) {
-          request->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid index\"}");
+        StateLock lock(NetConfig::RouteLockTimeoutMs);
+        if (!admit(request, lock, /*changesState=*/true)) return;
+        int index, hour, minute;
+        if (!readInt(json["index"], 0, AlarmClock::count() - 1, index)) {
+          sendError(request, 400, "invalid index");
+          return;
+        }
+        // An emptied hour/minute box arrives as null. It used to be saved
+        // as 07:00 without a word.
+        if (!readInt(json["hour"], 0, 23, hour) || !readInt(json["minute"], 0, 59, minute)) {
+          sendError(request, 400, "enter a valid time");
           return;
         }
         Alarm a;
         a.enabled = json["enabled"] | false;
-        a.hour = json["hour"] | 7;
-        a.minute = json["minute"] | 0;
+        a.hour = (uint8_t)hour;
+        a.minute = (uint8_t)minute;
         a.wakeSource = wakeSourceFromName(json["wakeSource"] | "radio");
         a.daysMask = 0;
         JsonArray days = json["days"];
@@ -352,83 +426,91 @@ void WebDashboard::registerRoutes() {
           // An enabled alarm with no active days can never match
           // activeOn() in AlarmClock::update() -- it would silently sit
           // enabled forever and never actually ring.
-          request->send(400, "application/json",
-                        "{\"ok\":false,\"error\":\"select at least one day\"}");
+          sendError(request, 400, "select at least one day");
           return;
         }
-        alarms_.setAlarm(index, a);
-        request->send(200, "application/json", "{\"ok\":true}");
+        alarms_.setAlarm((uint8_t)index, a);
+        sendOk(request);
       });
   alarmHandler->setMethod(HTTP_POST);
   server_.addHandler(alarmHandler);
 
-  // Not under /api/alarm/... (that's already the snooze-now action route
-  // above) or folded into /api/alarms (that's per-alarm, index-addressed) --
-  // this is the one global snooze-length setting, same shape as /api/timezone.
-  auto *snoozeMinutesHandler = new AsyncCallbackJsonWebHandler(
-      "/api/alarms/snooze-minutes", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        StateLock lock;
-        if (!requireAuth(request)) return;
-        int minutes = json["minutes"] | -1;
-        if (minutes < 0) {
-          request->send(400, "application/json", "{\"ok\":false,\"error\":\"minutes required\"}");
-          return;
-        }
-        // setSnoozeMinutes() itself clamps to AlarmConfig::Min/MaxSnoozeMinutes.
-        alarms_.setSnoozeMinutes((uint8_t)minutes);
-        request->send(200, "application/json", "{\"ok\":true}");
-      });
-  snoozeMinutesHandler->setMethod(HTTP_POST);
-  server_.addHandler(snoozeMinutesHandler);
-
   auto *radioHandler = new AsyncCallbackJsonWebHandler(
       "/api/radio", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        StateLock lock;
-        if (!requireAuth(request)) return;
+        StateLock lock(NetConfig::RouteLockTimeoutMs);
+        if (!admit(request, lock, /*changesState=*/true)) return;
         String action = json["action"] | "";
-        int value = json["value"] | 0;
+        JsonVariantConst valueField = json["value"];
+        int value = valueField | 0;
+        int checked = 0;
+        const char *error = nullptr;
 
         if (action == "tune") {
-          radio_.tune((uint16_t)value);
+          // tune() clamps to the band and snaps to the grid; clamp here
+          // first so the value survives being narrowed to 16 bits.
+          const RegionEntry &r = region_.current();
+          radio_.tune((uint16_t)constrain(value, (int)r.fmBandStart, (int)r.fmBandEnd));
         } else if (action == "seekUp") {
           radio_.seekUp();
         } else if (action == "seekDown") {
           radio_.seekDown();
         } else if (action == "volume") {
-          radio_.setVolume((uint8_t)value);
+          if (readInt(valueField, 0, 63, checked)) {
+            radio_.setVolume((uint8_t)checked);
+          } else {
+            error = "volume must be 0-63";
+          }
         } else if (action == "toggleMute") {
           radio_.setMuted(!radio_.muted());
         } else if (action == "recallPreset") {
-          radio_.recallPreset((uint8_t)value);
+          if (readInt(valueField, 0, radio_.presetCount() - 1, checked)) {
+            radio_.recallPreset((uint8_t)checked);
+          } else {
+            error = "invalid preset";
+          }
         } else if (action == "storePreset") {
-          radio_.storePreset((uint8_t)value, radio_.frequency10kHz());
+          if (!readInt(valueField, 0, radio_.presetCount() - 1, checked)) {
+            error = "invalid preset";
+          } else if (!radio_.storeCurrentAsPreset((uint8_t)checked)) {
+            // No tuner, or a seek still running -- see RadioTuner.
+            error = "no station to store right now";
+          }
         } else if (action == "sleepTimer") {
           if (value <= 0) {
             radio_.cancelSleepTimer();
           } else {
-            radio_.setSleepTimer((uint16_t)value);
+            radio_.setSleepTimer((uint16_t)min(value, (int)RadioConfig::MaxSleepTimerMinutes));
           }
         } else if (action == "setRegion") {
-          region_.setIndex((uint8_t)value);
-          radio_.applyRegion();  // RegionStore itself doesn't touch hardware -- see RadioTuner.h
+          if (!readInt(valueField, 0, RegionStore::count() - 1, checked)) {
+            error = "invalid region";
+          } else if (checked != region_.index()) {
+            // Only on an actual change: applying a region power-cycles the
+            // tuner, which is audible.
+            region_.setIndex((uint8_t)checked);
+            radio_.applyRegion();  // RegionStore itself doesn't touch hardware -- see RadioTuner.h
+          }
         } else {
-          request->send(400, "application/json", "{\"ok\":false,\"error\":\"unknown action\"}");
-          return;
+          error = "unknown action";
         }
-        request->send(200, "application/json", "{\"ok\":true}");
+
+        if (error) {
+          sendError(request, 400, error);
+        } else {
+          sendOk(request);
+        }
       });
   radioHandler->setMethod(HTTP_POST);
   server_.addHandler(radioHandler);
 
   auto *settingsHandler = new AsyncCallbackJsonWebHandler(
       "/api/settings", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        StateLock lock;
-        if (!requireAuth(request)) return;
+        StateLock lock(NetConfig::RouteLockTimeoutMs);
+        if (!admit(request, lock, /*changesState=*/true)) return;
         if (applySettingsJson(json)) {
-          requestNtpSync();  // the import may have changed the timezone
-          request->send(200, "application/json", "{\"ok\":true}");
+          sendOk(request);  // update() notices by itself if the timezone changed
         } else {
-          request->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid settings\"}");
+          sendError(request, 400, "invalid settings");
         }
       });
   settingsHandler->setMethod(HTTP_POST);
@@ -436,30 +518,31 @@ void WebDashboard::registerRoutes() {
 
   auto *timezoneHandler = new AsyncCallbackJsonWebHandler(
       "/api/timezone", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        StateLock lock;
-        if (!requireAuth(request)) return;
-        int index = json["index"] | -1;
-        if (index < 0 || index >= TimezoneStore::count()) {
-          request->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid index\"}");
+        StateLock lock(NetConfig::RouteLockTimeoutMs);
+        if (!admit(request, lock, /*changesState=*/true)) return;
+        int index;
+        if (!readInt(json["index"], 0, TimezoneStore::count() - 1, index)) {
+          sendError(request, 400, "invalid index");
           return;
         }
+        // update() sees the selection change, re-applies the TZ rule and
+        // re-checks the RTC against NTP.
         timezone_.setIndex((uint8_t)index);
-        requestNtpSync();  // re-applies the TZ rule and re-checks the RTC on the next update()
-        request->send(200, "application/json", "{\"ok\":true}");
+        sendOk(request);
       });
   timezoneHandler->setMethod(HTTP_POST);
   server_.addHandler(timezoneHandler);
 
   auto *timeFormatHandler = new AsyncCallbackJsonWebHandler(
       "/api/timeformat", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        StateLock lock;
-        if (!requireAuth(request)) return;
+        StateLock lock(NetConfig::RouteLockTimeoutMs);
+        if (!admit(request, lock, /*changesState=*/true)) return;
         bool is24Hour = json["is24Hour"] | true;
         // TimeFormatStore only exposes toggle() (matches MenuSystem's TFT
         // control, a plain flip) -- no dedicated setter, so only flip it
         // when the request actually changes the value.
         if (timeFormat_.is24Hour() != is24Hour) timeFormat_.toggle();
-        request->send(200, "application/json", "{\"ok\":true}");
+        sendOk(request);
       });
   timeFormatHandler->setMethod(HTTP_POST);
   server_.addHandler(timeFormatHandler);
@@ -474,17 +557,18 @@ String WebDashboard::buildStatusJson() {
   // all five every 2s, each one blocking on StateLock, which was enough
   // sustained contention with loop() to trip the async_tcp task's
   // watchdog and reboot the device. The individual endpoints still exist
-  // (used for the one-time timezone option list and settings export/
-  // import), just no longer polled repeatedly.
+  // (the page loads the timezone and region option lists from them once,
+  // and uses /api/settings for export/import), just no longer polled.
   JsonDocument doc;
   doc["mode"] = apMode_ ? "ap" : "sta";
   doc["ip"] = apMode_ ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
   if (!apMode_) doc["ssid"] = staSsid_;
-  // The dashboard has no login while apMode_ is true (the open setup AP is
-  // itself the trust boundary), so this is the one chance to show the
-  // randomly-generated admin password before the device joins a network
-  // where auth starts being enforced.
-  if (apMode_) {
+  // During first-time setup the dashboard has no login (see requireAuth()),
+  // so this is the chance to show the randomly-generated admin password
+  // before the device joins a network where one is needed. Never after
+  // that: the setup AP also comes back whenever the stored network can't be
+  // reached, and it is open to anyone in range.
+  if (setupMode()) {
     doc["dashboardUsername"] = adminUsername_;
     doc["dashboardPassword"] = adminPassword_;
   }
@@ -643,9 +727,12 @@ bool WebDashboard::applySettingsJson(JsonVariantConst doc) {
     JsonObjectConst o = alarmsArr[i];
     Alarm a;
     a.enabled = o["enabled"] | defaults.enabled;
-    a.hour = o["hour"] | defaults.hour;
-    a.minute = o["minute"] | defaults.minute;
-    a.daysMask = o["daysMask"] | defaults.daysMask;
+    // Out-of-range numbers fall back to the default for that field, same
+    // as a missing one -- a restore is best-effort.
+    int field;
+    a.hour = readInt(o["hour"], 0, 23, field) ? (uint8_t)field : defaults.hour;
+    a.minute = readInt(o["minute"], 0, 59, field) ? (uint8_t)field : defaults.minute;
+    a.daysMask = readInt(o["daysMask"], 0, 0x7F, field) ? (uint8_t)field : defaults.daysMask;
     a.wakeSource = wakeSourceFromName(o["wakeSource"] | "radio");
     // An enabled alarm imported with no active days could never actually
     // ring (see the /api/alarms handler's own check on this) -- a settings
@@ -655,15 +742,15 @@ bool WebDashboard::applySettingsJson(JsonVariantConst doc) {
     alarms_.setAlarm(i, a);
   }
 
-  if (!doc["snoozeMinutes"].isNull()) {
-    alarms_.setSnoozeMinutes(doc["snoozeMinutes"]);
+  int number;
+  if (readInt(doc["snoozeMinutes"], AlarmConfig::MinSnoozeMinutes, AlarmConfig::MaxSnoozeMinutes,
+              number)) {
+    alarms_.setSnoozeMinutes((uint8_t)number);
   }
 
-  if (!doc["timezoneIndex"].isNull()) {
-    int tzIndex = doc["timezoneIndex"];
-    if (tzIndex >= 0 && tzIndex < TimezoneStore::count()) {
-      timezone_.setIndex((uint8_t)tzIndex);
-    }
+  if (readInt(doc["timezoneIndex"], 0, TimezoneStore::count() - 1, number) &&
+      number != timezone_.index()) {
+    timezone_.setIndex((uint8_t)number);
   }
 
   if (!doc["is24HourFormat"].isNull()) {
@@ -671,21 +758,22 @@ bool WebDashboard::applySettingsJson(JsonVariantConst doc) {
     if (timeFormat_.is24Hour() != is24Hour) timeFormat_.toggle();
   }
 
-  if (!doc["regionIndex"].isNull()) {
-    int regionIndex = doc["regionIndex"];
-    if (regionIndex >= 0 && regionIndex < RegionStore::count()) {
-      region_.setIndex((uint8_t)regionIndex);
-      radio_.applyRegion();
-    }
+  // Only on an actual change -- applying a region power-cycles the tuner.
+  if (readInt(doc["regionIndex"], 0, RegionStore::count() - 1, number) &&
+      number != region_.index()) {
+    region_.setIndex((uint8_t)number);
+    radio_.applyRegion();
   }
 
   JsonObjectConst radioObj = doc["radio"];
   if (!radioObj.isNull()) {
-    if (!radioObj["volume"].isNull()) radio_.setVolume(radioObj["volume"]);
+    if (readInt(radioObj["volume"], 0, 63, number)) radio_.setVolume((uint8_t)number);
     if (!radioObj["muted"].isNull()) radio_.setMuted(radioObj["muted"]);
     JsonArrayConst presets = radioObj["presets"];
     for (uint8_t i = 0; i < radio_.presetCount() && i < presets.size(); i++) {
-      radio_.storePreset(i, presets[i]);
+      // storePreset() itself refuses a frequency outside the region's band
+      // (the region, if the import changed it, is already applied above).
+      if (readInt(presets[i], 0, 0xFFFF, number)) radio_.storePreset(i, (uint16_t)number);
     }
   }
   return true;
@@ -725,7 +813,7 @@ void WebDashboard::loadOrCreateAdminCredentials() {
     prefs.putString(kAuthPassKey, adminPassword_);
   }
   prefs.end();
-  Serial.printf("Dashboard login: %s / %s (shown on the setup AP page; change it from Security)\n",
+  Serial.printf("Dashboard login: %s / %s (also on the TFT's WiFi screen in setup mode)\n",
                 adminUsername_.c_str(), adminPassword_.c_str());
 }
 
@@ -740,14 +828,49 @@ void WebDashboard::saveAdminCredentials(const String &username, const String &pa
   ElegantOTA.setAuth(adminUsername_.c_str(), adminPassword_.c_str());
 }
 
+bool WebDashboard::setupMode() const { return apMode_ && staSsid_.isEmpty(); }
+
 bool WebDashboard::requireAuth(AsyncWebServerRequest *request) const {
-  // The setup AP is itself the trust boundary -- same as any open
-  // provisioning AP, you already had to be physically near the device to
-  // join it -- so login only starts being enforced once on the home
-  // network. buildStatusJson() shows the generated password on this
-  // unauthenticated AP-mode page so it can be carried over.
-  if (apMode_) return true;
+  // First-time setup -- on the setup AP with no network ever stored -- has
+  // no login, the same as any open provisioning AP, and buildStatusJson()
+  // shows the generated password there so it can be carried over.
+  //
+  // That used to apply to AP mode as a whole. But the setup AP also comes
+  // back by itself whenever the stored network can't be joined at boot (a
+  // router still restarting after the same power cut), and it has no
+  // password: for as long as it was up, anyone in range could read the
+  // admin password, repoint the device at another network, or use that
+  // password to flash firmware. Once credentials are stored the login is
+  // required in AP mode too; it is on the TFT's WiFi screen.
+  if (setupMode()) return true;
   if (request->authenticate(adminUsername_.c_str(), adminPassword_.c_str())) return true;
-  request->requestAuthentication();
+  request->requestAuthentication();  // Digest challenge by default; Basic is accepted too
   return false;
+}
+
+bool WebDashboard::sameOrigin(AsyncWebServerRequest *request) const {
+  // Browsers attach Origin to every cross-site POST, including a plain
+  // auto-submitting form -- which, from a browser that has this dashboard's
+  // login cached, would otherwise be enough to dismiss a ringing alarm from
+  // any web page. A request with no Origin (curl, a script) isn't a browser
+  // being steered and is left to the login check.
+  if (!request->hasHeader("Origin")) return true;
+  String origin = request->header("Origin");
+  int schemeEnd = origin.indexOf("://");
+  if (schemeEnd >= 0) origin = origin.substring(schemeEnd + 3);
+  return origin.equalsIgnoreCase(request->host());
+}
+
+bool WebDashboard::admit(AsyncWebServerRequest *request, const StateLock &lock,
+                         bool changesState) const {
+  if (!lock.held()) {
+    // loop() has held the state lock for longer than a request can wait.
+    request->send(503, "application/json", "{\"ok\":false,\"error\":\"busy, try again\"}");
+    return false;
+  }
+  if (changesState && !sameOrigin(request)) {
+    request->send(403, "application/json", "{\"ok\":false,\"error\":\"cross-site request\"}");
+    return false;
+  }
+  return requireAuth(request);
 }

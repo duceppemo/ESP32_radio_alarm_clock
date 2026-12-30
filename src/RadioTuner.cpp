@@ -11,10 +11,12 @@ constexpr const char *kVolumeKey = "volume";
 constexpr const char *kFreqKey = "freq";
 constexpr const char *kMutedKey = "muted";
 
-// FM_RDS_STATUS command byte (Si47XX PROGRAMMING GUIDE AN332) -- not
-// exposed by the PU2CLR SI4735 library's public API, so it's redefined
-// here rather than reaching into the library's own private header value.
+// FM_RDS_STATUS command byte and its MTFIFO ("empty the FIFO") argument bit
+// (Si47XX PROGRAMMING GUIDE AN332). The PU2CLR library has its own #define
+// for the command, but the native test fake of that header doesn't, so
+// they're spelled out here.
 constexpr uint8_t kFmRdsStatusCommand = 0x24;
+constexpr uint8_t kRdsStatusEmptyFifo = 0x02;
 
 // Rounds freq to the nearest point on the region's channel grid
 // (fmBandStart + k*fmStep), clamped back into the band if rounding would
@@ -45,7 +47,18 @@ uint16_t topOfGrid(const RegionEntry &r) {
 // the rest with spaces. Mapped to a real NUL so radioText() (read as a
 // plain C-string) stops there instead of showing a raw control character
 // followed by whatever trails it in the buffer.
-char rdsChar(uint8_t byte) { return byte == 0x0D ? '\0' : (char)byte; }
+//
+// Everything else outside printable ASCII becomes a space. RDS has other
+// control codes (0x0B end-of-headline, 0x1F soft hyphen) and a noisy block
+// can produce any byte at all; ArduinoJson writes most bytes below 0x20
+// into a string unescaped, so a single one of them made /api/status
+// invalid JSON and froze the dashboard for as long as it sat in the
+// buffer. Bytes above 0x7E are RDS's own accented-character set, not
+// UTF-8, so they could only ever show as garbage.
+char rdsChar(uint8_t byte) {
+  if (byte == 0x0D) return '\0';
+  return (byte >= 0x20 && byte <= 0x7E) ? (char)byte : ' ';
+}
 }  // namespace
 
 bool RadioTuner::begin(uint8_t resetPin) {
@@ -61,25 +74,32 @@ bool RadioTuner::begin(uint8_t resetPin) {
   i2cAddress_ = (uint8_t)address;
 
   si4735_.setup(resetPin, FM_CURRENT_MODE);
-  applyRegion();  // sets de-emphasis + band, tunes to the persisted frequency
-  si4735_.setVolume(volume_);
-  si4735_.setAudioMute(muted_);  // the chip itself powers up unmuted -- apply the persisted state
-  // RDS block-error tolerance -- 1/2/2/2/2 (max errors allowed per block
-  // before it's discarded) is the PU2CLR SI4735 library's own example
-  // value, not independently tuned; fine for a bedside-clock-grade CT
-  // fallback where an occasional dropped group just means trying again a
-  // second later. FIFO count 1 means an interrupt/ready condition is
-  // signaled as soon as a single group arrives -- polled explicitly here
-  // rather than via interrupt, so this just controls FIFO depth.
-  si4735_.setRdsConfig(1, 2, 2, 2, 2);
-  si4735_.setFifoCount(1);
+  applyRegion();  // sets the band, tunes to the persisted frequency, then applyChipSettings()
   return true;
+}
+
+void RadioTuner::applyChipSettings() {
+  si4735_.setFMDeEmphasis(region_.current().fmDeEmphasis);
+  si4735_.setVolume(volume_);
+  si4735_.setAudioMute(muted_);  // the chip itself powers up unmuted
+  // First argument enables RDS; the other four are the per-block error
+  // thresholds (2 = accept a block with up to 5 corrected bits), the PU2CLR
+  // SI4735 library's own example values, not independently tuned. With
+  // these the chip shouldn't hand over a block it couldn't correct at all,
+  // but decodeRdsGroup() checks for that anyway.
+  si4735_.setRdsConfig(1, 2, 2, 2, 2);
+  // RDS-received interrupt threshold. Nothing here uses the interrupt (the
+  // FIFO is polled), so this is only the library example's value.
+  si4735_.setFifoCount(1);
 }
 
 void RadioTuner::applyRegion() {
   if (!available_) return;
+  // A seek in progress belongs to the old band -- left running, it would
+  // keep stepping through (and could settle on, and persist) frequencies
+  // the new region doesn't have.
+  seekPhase_ = SeekPhase::Idle;
   const RegionEntry &r = region_.current();
-  si4735_.setFMDeEmphasis(r.fmDeEmphasis);
 
   // Re-clamp the persisted frequency into the new region's band -- e.g.
   // switching from Americas/Europe (87.5-108.0MHz) to Japan
@@ -97,7 +117,14 @@ void RadioTuner::applyRegion() {
   // rather than from where the chip actually ended up.
   if (freq != storedFreq) persistFrequency(freq);
 
+  // The library's setFM() powers the chip down and back up, which returns
+  // every property to its default. So everything else is applied after it,
+  // not before: de-emphasis used to be set first and was wiped straight
+  // away (Europe and Japan ran at the 75us default), and a region change
+  // on a running radio also lost the RDS setup and the chip-level mute.
   si4735_.setFM(r.fmBandStart, r.fmBandEnd, freq, r.fmStep);
+  frequency_ = freq;
+  applyChipSettings();
 }
 
 void RadioTuner::tune(uint16_t frequency10kHz) {
@@ -117,7 +144,12 @@ void RadioTuner::tune(uint16_t frequency10kHz) {
   // hardware write is skipped without one.
   persistFrequency(frequency10kHz);
   if (!available_) return;
-  si4735_.setFrequency(frequency10kHz);
+  setChipFrequency(frequency10kHz);
+}
+
+void RadioTuner::setChipFrequency(uint16_t freq) {
+  si4735_.setFrequency(freq);
+  frequency_ = freq;
 }
 
 void RadioTuner::persistFrequency(uint16_t freq) {
@@ -162,14 +194,19 @@ void RadioTuner::startSeek(bool up) {
   rdsFallbackActive_ = false;
   if (!available_) return;
   const RegionEntry &r = region_.current();
+  // Pressing seek again mid-sweep changes direction from wherever the
+  // sweep has got to, but "nothing found" still means going back to the
+  // station that was playing before the first press -- not to whichever
+  // candidate the sweep happened to be on at the second.
+  uint16_t from = frequency10kHz();
+  if (seekPhase_ == SeekPhase::Idle) seekStartFreq_ = from;
   seekUp_ = up;
-  seekStartFreq_ = frequency10kHz();
   // Bounded to one full pass of the band (never less than 1, even if fmStep
   // somehow didn't divide it evenly) so this can't sweep forever.
   seekStepsLeft_ = (r.fmBandEnd - r.fmBandStart) / r.fmStep + 1;
-  seekCandidate_ = nextCandidate(seekStartFreq_, up);
+  seekCandidate_ = nextCandidate(from, up);
   seekStepsLeft_--;
-  si4735_.setFrequency(seekCandidate_);
+  setChipFrequency(seekCandidate_);
   seekStepMs_ = millis();
   seekPhase_ = SeekPhase::Sweeping;
 }
@@ -188,13 +225,13 @@ void RadioTuner::advanceSeek() {
     } else if (seekStepsLeft_ == 0) {
       // Nothing in the whole band cleared the threshold -- back to where we
       // started, and nothing to persist since nothing changed.
-      si4735_.setFrequency(seekStartFreq_);
+      setChipFrequency(seekStartFreq_);
       seekPhase_ = SeekPhase::Idle;
       return;
     } else {
       seekCandidate_ = nextCandidate(seekCandidate_, seekUp_);
       seekStepsLeft_--;
-      si4735_.setFrequency(seekCandidate_);
+      setChipFrequency(seekCandidate_);
       seekStepMs_ = millis();
       return;
     }
@@ -215,12 +252,12 @@ void RadioTuner::advanceSeek() {
     return;
   }
   seekCandidate_ = next;
-  si4735_.setFrequency(seekCandidate_);
+  setChipFrequency(seekCandidate_);
   seekStepMs_ = millis();
 }
 
 void RadioTuner::finishSeek(uint16_t freq) {
-  si4735_.setFrequency(freq);
+  setChipFrequency(freq);
   // A successful seek lands here, not through tune() -- persist it too, or
   // it reverts to the last explicitly-tuned frequency on reboot or a
   // region switch (which re-clamps from the persisted value, not the chip).
@@ -257,7 +294,18 @@ void RadioTuner::volumeUp() {
   }
   setVolume(min<uint8_t>(volume_ + 1, 63));
 }
-void RadioTuner::volumeDown() { setVolume(volume_ > 0 ? volume_ - 1 : 0); }
+void RadioTuner::volumeDown() {
+  uint8_t lower = volume_ > 0 ? volume_ - 1 : 0;
+  // Mid-ramp, "quieter" applies to what's playing right now and isn't
+  // saved. Saving it turned one press during a wake-up into a permanent
+  // volume of whatever quiet step the ramp was on -- and capped every later
+  // alarm's ramp there too.
+  if (volume_ < persistedVolume_) {
+    applyVolume(lower);
+    return;
+  }
+  setVolume(lower);
+}
 
 void RadioTuner::updateAmpMutePin() {
   digitalWrite(Pins::AmpMute, (muted_ || volume_ == 0) ? HIGH : LOW);
@@ -272,12 +320,22 @@ void RadioTuner::setMuted(bool muted) {
   si4735_.setAudioMute(muted_);
 }
 
-uint16_t RadioTuner::frequency10kHz() {
-  if (!available_) return 0;
-  return si4735_.getFrequency();
+uint16_t RadioTuner::frequency10kHz() const {
+  // What this class last tuned the chip to, not a query: the seek is
+  // software-only, so the chip never moves on its own. The library's
+  // getFrequency() retries forever on an error status -- the same unbounded
+  // loop that froze the device through RDS -- and this is read on every
+  // Radio-screen redraw and dashboard poll, so one tuner glitch on the I2C
+  // bus would have hung the clock.
+  return available_ ? frequency_ : 0;
 }
 uint8_t RadioTuner::rssi() { return readSignalQuality().rssi; }
 uint8_t RadioTuner::snr() { return readSignalQuality().snr; }
+
+bool RadioTuner::hasUsableSignal() {
+  SignalQuality sq = readSignalQuality();
+  return sq.rssi >= RadioConfig::SeekRssiThreshold && sq.snr >= RadioConfig::SeekSnrThreshold;
+}
 
 RadioTuner::SignalQuality RadioTuner::readSignalQuality() {
   if (!available_) return {0, 0};
@@ -289,8 +347,14 @@ RadioTuner::SignalQuality RadioTuner::readSignalQuality() {
   return {si4735_.getCurrentRSSI(), si4735_.getCurrentSNR()};
 }
 
-void RadioTuner::storePreset(uint8_t index, uint16_t frequency10kHz) {
-  if (index >= presetCount()) return;
+bool RadioTuner::storePreset(uint8_t index, uint16_t frequency10kHz) {
+  if (index >= presetCount()) return false;
+  const RegionEntry &r = region_.current();
+  // 0 clears the slot (a settings import restoring an empty preset);
+  // anything else has to be a frequency this region can tune.
+  if (frequency10kHz != 0 && (frequency10kHz < r.fmBandStart || frequency10kHz > r.fmBandEnd)) {
+    return false;
+  }
   presets_[index] = frequency10kHz;
 
   Preferences prefs;
@@ -299,6 +363,15 @@ void RadioTuner::storePreset(uint8_t index, uint16_t frequency10kHz) {
   snprintf(key, sizeof(key), "p%u", index);
   prefs.putUShort(key, frequency10kHz);
   prefs.end();
+  return true;
+}
+
+bool RadioTuner::storeCurrentAsPreset(uint8_t index) {
+  // No tuner reads as frequency 0, which would silently clear the slot;
+  // mid-seek the "current" frequency is just whichever candidate the sweep
+  // is passing.
+  if (!available_ || seeking()) return false;
+  return storePreset(index, frequency10kHz());
 }
 
 void RadioTuner::recallPreset(uint8_t index) {
@@ -361,7 +434,7 @@ void RadioTuner::pollRdsForTime() {
 void RadioTuner::updateRdsSync(bool needsFallback) {
   // Disabled -- see the class comment on updateRdsSync() in RadioTuner.h.
   // The PU2CLR SI4735 library's getRdsStatus() (reached via
-  // rdsBeginQuery()/getRdsDateTime(), called from pollRdsForTime() below)
+  // rdsBeginQuery()/getRdsDateTime(), called from pollRdsForTime() above)
   // retries forever on an ERR status with no timeout and never re-issues
   // the command, so once ERR sticks -- easy to hit with a real station on
   // a weak signal or one that doesn't broadcast RDS at all -- it hangs
@@ -405,7 +478,7 @@ void RadioTuner::updateRdsSync(bool needsFallback) {
   rdsFallbackActive_ = true;
   // Already muted, so re-asserting the frequency -- which restarts the
   // chip's RDS group-sync acquisition -- produces no audible change.
-  si4735_.setFrequency(si4735_.getFrequency());
+  setChipFrequency(frequency_);
 #endif
 }
 
@@ -416,7 +489,7 @@ bool RadioTuner::consumeRdsTimeSync() {
 }
 
 void RadioTuner::pollRdsText() {
-  if (!available_ || muted_) return;
+  if (!available_) return;
 
   uint16_t freq = frequency10kHz();
   if (freq != lastRdsFrequency_) {
@@ -425,12 +498,20 @@ void RadioTuner::pollRdsText() {
     // longer apply. Full clear, not just index 0 -- a partial clear left
     // the new station's first couple of characters followed by up to 62
     // stale characters from the *previous* station until every segment of
-    // the new one happened to arrive.
+    // the new one happened to arrive. Done whether or not the radio is
+    // muted, so retuning while muted doesn't leave the old station's name
+    // showing against the new frequency.
     lastRdsFrequency_ = freq;
     memset(psName_, 0, sizeof(psName_));
     memset(radioText_, 0, sizeof(radioText_));
     radioTextAbFlagKnown_ = false;
+    // Throw away whatever the chip still has queued from the old station,
+    // and start decoding from the next poll.
+    uint8_t discarded[13];
+    readRdsStatus(discarded, kRdsStatusEmptyFifo);
+    return;
   }
+  if (muted_) return;
 
   // Drains the whole FIFO each poll rather than one group/call -- RDS
   // groups arrive at ~11.4/s over the air but this is only called once/sec
@@ -439,22 +520,28 @@ void RadioTuner::pollRdsText() {
   // thin among all the other group types a real broadcast also sends).
   // Bounded to RdsMaxGroupsPerPoll so a chip that kept reporting more
   // pending forever couldn't turn this into an unbounded loop -- same
-  // spirit as readRdsGroupSafely()'s own bounded retries.
+  // spirit as readRdsStatus()'s own bounded retries.
   for (uint8_t i = 0; i < RadioConfig::RdsMaxGroupsPerPoll; i++) {
     uint8_t raw[13];
-    if (!readRdsGroupSafely(raw)) return;  // gave up within bounds -- try again next second
+    if (!readRdsStatus(raw, 0)) return;  // gave up within bounds -- try again next second
+    // RDSFIFOUSED counts the group in this response. Zero means the FIFO
+    // was empty and the block bytes are not a group at all -- they used to
+    // be decoded anyway, once at the end of every poll.
+    if (raw[3] == 0) return;
     decodeRdsGroup(raw);
-    if (raw[3] == 0) return;  // FIFO reports nothing more pending -- done for this poll
   }
 }
 
-bool RadioTuner::readRdsGroupSafely(uint8_t raw[13]) {
-  Wire.beginTransmission(i2cAddress_);
-  Wire.write(kFmRdsStatusCommand);
-  Wire.write((uint8_t)0);  // INTACK=0, MTFIFO=0, STATUSONLY=0 -- a plain poll
-  Wire.endTransmission();
-
+bool RadioTuner::readRdsStatus(uint8_t raw[13], uint8_t argument) {
   for (uint8_t attempt = 0; attempt < RadioConfig::RdsMaxErrRetries; attempt++) {
+    // Sent again on every attempt: the chip's response to a command doesn't
+    // change until it gets another one, so re-reading after an ERR (as this
+    // used to, and as the library does) can only ever see the same ERR.
+    Wire.beginTransmission(i2cAddress_);
+    Wire.write(kFmRdsStatusCommand);
+    Wire.write(argument);  // 0 = a plain poll (INTACK=0, MTFIFO=0, STATUSONLY=0)
+    Wire.endTransmission();
+
     bool ctsReady = false;
     for (uint8_t poll = 0; poll < RadioConfig::RdsMaxCtsPolls; poll++) {
       delayMicroseconds(RadioConfig::RdsCtsPollDelayUs);
@@ -466,9 +553,17 @@ bool RadioTuner::readRdsGroupSafely(uint8_t raw[13]) {
     }
     if (!ctsReady) return false;  // chip never asserted CTS -- give up, don't hang
 
-    Wire.requestFrom(i2cAddress_, (uint8_t)13);
-    for (uint8_t i = 0; i < 13; i++) raw[i] = Wire.available() ? Wire.read() : 0;
-    if (!(raw[0] & 0x40)) return true;  // bit 6 = ERR, clear -- good read
+    // A read that comes back short (NACK, bus timeout) is not a response.
+    // Padding it with zeros made it look like a clean "group 0A, segment
+    // 0" and blanked the first two characters of the station name.
+    if (Wire.requestFrom(i2cAddress_, (uint8_t)13) != 13) return false;
+    uint8_t response[13];
+    for (uint8_t i = 0; i < 13; i++) response[i] = (uint8_t)Wire.read();
+    if (!(response[0] & 0x80)) return false;  // CTS dropped again -- not a complete response
+    if (!(response[0] & 0x40)) {              // bit 6 = ERR, clear -- good read
+      memcpy(raw, response, sizeof(response));
+      return true;
+    }
   }
   return false;  // stuck ERR after bounded retries -- give up cleanly, try again next poll
 }
@@ -484,10 +579,8 @@ void RadioTuner::decodeRdsGroup(const uint8_t raw[13]) {
   uint8_t blockCHigh = raw[8], blockCLow = raw[9];
   uint8_t blockDHigh = raw[10], blockDLow = raw[11];
 
-  // RESP12: 2-bit correction level per block, 3 = uncorrectable. Declared
-  // in this order (BLED first) so the first-declared field packs into the
-  // lowest bits on this compiler/platform, matching AN332's own low-to-high
-  // BLED/BLEC/BLEB/BLEA layout.
+  // RESP12: 2-bit correction level per block, 3 = uncorrectable, laid out
+  // low-to-high as BLED/BLEC/BLEB/BLEA (AN332).
   uint8_t bled = raw[12] & 0x03;
   uint8_t blec = (raw[12] >> 2) & 0x03;
   uint8_t bleb = (raw[12] >> 4) & 0x03;

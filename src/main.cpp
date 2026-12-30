@@ -23,8 +23,6 @@
 #include "WakeController.h"
 #include "WebDashboard.h"
 
-// Reverse TFT Feather cuts power to the STEMMA QT/I2C bus by default;
-// TFT_I2C_POWER must be driven HIGH before any I2C peripheral will respond.
 Adafruit_ST7789 tft(TFT_CS, TFT_DC, TFT_RST);
 
 RTC_DS3231 rtc;
@@ -47,7 +45,13 @@ DebouncedButton volumeUpButton(Pins::VolumeUp);
 DebouncedButton volumeDownButton(Pins::VolumeDown);
 DebouncedButton snoozeButton(Pins::SnoozeButton);
 
+// rtcOk: the DS3231 answered at boot. rtcHealthy: it is still answering now
+// -- see readRtc().
 static bool rtcOk = false;
+static bool rtcHealthy = false;
+static uint8_t rtcFailedReads = 0;
+constexpr uint8_t kRtcFailuresBeforeFallback = 3;
+constexpr uint8_t kRtcI2cAddress = 0x68;  // DS3231 (RTClib keeps its own copy private)
 static bool lightSensorOk = false;
 static bool sevenSegmentOk = false;
 
@@ -63,7 +67,7 @@ constexpr uint16_t kDimGray = 0x8410;
 
 // y positions for each bring-up line, spaced enough to breathe at text size
 // 1 (8px glyph height): the two-line, size-2 bold title/subtitle block, then
-// 6 status lines 14px apart -- ends around y=114, comfortably inside the
+// 5 status lines 14px apart -- ends around y=100, comfortably inside the
 // 240x135 landscape canvas.
 constexpr int16_t kSubtitleY = 20;
 constexpr int16_t kStatusStartY = 36;
@@ -79,6 +83,21 @@ static void printBold(int16_t x, int16_t y, const char *text) {
   tft.print(text);
   tft.setCursor(x, y);
   tft.print(text);
+}
+
+// One read of the RTC, checked. RTC_DS3231::now() can't fail as far as its
+// caller can tell: if the chip has dropped off the I2C bus (a loose STEMMA
+// QT cable) it decodes whatever bytes it was left holding and returns that
+// as the time. Fed to the alarm schedule and the display, that meant
+// spurious or missed alarms. So: confirm the chip acknowledges its address
+// first, then reject a decoded time that isn't a real date.
+static bool readRtc(DateTime &out) {
+  Wire.beginTransmission(kRtcI2cAddress);
+  if (Wire.endTransmission() != 0) return false;
+  DateTime t = rtc.now();
+  if (!t.isValid()) return false;
+  out = t;
+  return true;
 }
 
 static void reportStatus(const char *label, bool ok) {
@@ -136,6 +155,8 @@ void setup() {
   }
   Serial.printf("Reset reason: %s\n", resetReason);
 
+  // The Reverse TFT Feather cuts power to the STEMMA QT/I2C bus by default;
+  // TFT_I2C_POWER must be driven HIGH before any I2C peripheral will respond.
   pinMode(TFT_I2C_POWER, OUTPUT);
   digitalWrite(TFT_I2C_POWER, HIGH);
 
@@ -161,6 +182,7 @@ void setup() {
   Wire.begin();
 
   rtcOk = rtc.begin();
+  rtcHealthy = rtcOk;
   reportStatus("RTC", rtcOk);
   if (rtcOk) {
     if (rtc.lostPower()) {
@@ -191,7 +213,9 @@ void setup() {
 
   battery.begin();
   reportStatus("Battery", battery.available());
-  reportStatus("Buzzer", alarmSound.begin());
+  // No status line for the buzzer: it is a bare piezo on a GPIO, so there
+  // is nothing to detect, and an unconditional "OK" said nothing.
+  alarmSound.begin();
   timezoneStore.begin();
   timeFormat.begin();
   regionStore.begin();
@@ -203,9 +227,20 @@ void setup() {
   alarmClock.begin();
   reportStatus("Radio", radioTuner.begin());
   menu.begin();
-  dashboard.begin();  // may take a few seconds: WiFi connect attempt + NTP sync
+  dashboard.begin();  // blocks for the WiFi join: up to NetConfig::StaConnectTimeoutMs
 
   delay(8000);  // leave the bring-up status readable before the menu takes over
+
+  // From here on loop() has to come round at least every few seconds or the
+  // task watchdog resets the chip (the core feeds it once per loop() pass).
+  // Everything in loopBody() is short and non-blocking by design, but the
+  // tuner library still has waits with no timeout of their own, and a hang
+  // there used to freeze the clock and its alarms until someone noticed and
+  // power-cycled it. A reset instead comes back within seconds, with any
+  // ring or snooze in progress restored (see AlarmClock), and shows up as
+  // "TASK_WDT" in the reset reason logged at boot. Enabled only now:
+  // setup() itself legitimately blocks for far longer than the timeout.
+  enableLoopWDT();
 }
 
 // Everything loop() used to do directly, now split out so loop() itself can
@@ -258,22 +293,39 @@ static void loopBody() {
   // re-enabling it later is a one-line change.
   bool needsRdsFallback = !dashboard.isOnline() || !dashboard.hasSyncedFromNtpSuccessfully();
   radioTuner.updateRdsSync(needsRdsFallback);
-  if (rtcOk && needsRdsFallback && radioTuner.consumeRdsTimeSync()) {
+  if (rtcHealthy && needsRdsFallback && radioTuner.consumeRdsTimeSync()) {
     rtc.adjust(radioTuner.rdsTime());
     cachedNow = radioTuner.rdsTime();
     Serial.println("RTC synced from RDS CT (fallback)");
   }
 
-  // The RTC is the clock; without one (rtc.begin() failed, or the chip fell
-  // off the I2C bus), the ESP's own NTP-kept clock stands in so alarms
-  // still fire and the 7-segment still shows something -- rather than the
-  // schedule silently going dead. Neither: leave cachedNow where it was.
+  // The RTC is the clock; without one (rtc.begin() failed, or the chip has
+  // stopped answering since -- see readRtc()), the ESP's own NTP-kept clock
+  // stands in so alarms still fire and the 7-segment still shows something
+  // -- rather than the schedule silently going dead. Neither: leave
+  // cachedNow where it was.
   bool haveTime = false;
-  if (rtcOk) {
-    cachedNow = rtc.now();
+  if (rtcOk && readRtc(cachedNow)) {
     haveTime = true;
-  } else if (dashboard.ntpLocalTime(cachedNow)) {
-    haveTime = true;
+    rtcFailedReads = 0;
+    if (!rtcHealthy) {
+      rtcHealthy = true;
+      Serial.println("RTC is answering again");
+      menu.setRtcAvailable(true);
+      dashboard.setRtcAvailable(true);
+    }
+  } else {
+    // A single bad read just skips this tick's RTC time. A run of them
+    // means the chip is gone: tell the menu and dashboard, so Set Time
+    // shows its warning and NTP stops being written to a chip that isn't
+    // there. Both are told again if it comes back.
+    if (rtcOk && rtcHealthy && ++rtcFailedReads >= kRtcFailuresBeforeFallback) {
+      rtcHealthy = false;
+      Serial.println("RTC stopped answering -- falling back to the NTP-kept clock");
+      menu.setRtcAvailable(false);
+      dashboard.setRtcAvailable(false);
+    }
+    if (dashboard.ntpLocalTime(cachedNow)) haveTime = true;
   }
 
   if (haveTime) {

@@ -31,10 +31,21 @@ class SI4735 {
     (void)resetPin;
     (void)defaultFunction;
   }
+  // The real setFM() powers the chip down and back up before tuning, which
+  // puts every property back to its default: 75us de-emphasis, unmuted,
+  // RDS off. (It re-sends the volume itself, so that one survives.) The
+  // fake has to do the same, or code that configures the chip *before*
+  // calling this passes its tests while doing nothing on real hardware --
+  // which is exactly what happened with de-emphasis.
   void setFM(uint16_t fromFreq, uint16_t toFreq, uint16_t initialFreq, uint16_t step) {
     lastFmBandStart() = fromFreq;
     lastFmBandEnd() = toFreq;
     lastFmStep() = step;
+    lastFmDeEmphasis() = 2;
+    muted = false;
+    rdsEnabled = false;
+    lastAudioMute() = false;
+    lastRdsEnabled() = false;
     frequency = initialFreq;
     driverCallCount()++;
   }
@@ -42,7 +53,17 @@ class SI4735 {
     frequency = freq;
     driverCallCount()++;
   }
-  uint16_t getFrequency() { return frequency; }
+  // A real I2C query in the library, and one that retries forever on an
+  // error status -- RadioTuner must not call it. Counted so a test can
+  // check that.
+  uint16_t getFrequency() {
+    getFrequencyCalls()++;
+    return frequency;
+  }
+  static int &getFrequencyCalls() {
+    static int v = 0;
+    return v;
+  }
 
   // Process-wide, same rationale as simulatedRssi()/driverCallCount() --
   // only one RadioTuner (and its one SI4735) is ever alive in a test at a
@@ -63,7 +84,11 @@ class SI4735 {
     (void)blethc;
     (void)blethd;
     rdsEnabled = rdsen != 0;
+    lastRdsEnabled() = rdsEnabled;
   }
+  // What the chip itself currently has, after any power-cycle setFM() did.
+  static bool lastAppliedAudioMute() { return lastAudioMute(); }
+  static bool lastAppliedRdsEnabled() { return lastRdsEnabled(); }
   void setFifoCount(uint8_t count) { (void)count; }
 
   // rdsBeginQuery()+getRdsDateTime() mirror the real library's two-step
@@ -116,6 +141,7 @@ class SI4735 {
   }
   void setAudioMute(bool m) {
     muted = m;
+    lastAudioMute() = m;
     driverCallCount()++;
   }
 
@@ -127,9 +153,9 @@ class SI4735 {
   // Simulates specific frequencies reading differently from
   // simulatedRssi()/simulatedSnr() everywhere else -- e.g. a station's
   // whole response curve (a weaker shoulder next to its actual peak), for
-  // testing RadioTuner's software seek (see seekUp()/seekDown()/
-  // climbToLocalPeak()), which settles at each candidate frequency in turn
-  // and reads whatever's "there". Up to kMaxOverrides points at once;
+  // testing RadioTuner's software seek (see seekUp()/seekDown()), which
+  // settles at each candidate frequency in turn and reads whatever's
+  // "there". Up to kMaxOverrides points at once;
   // setting the same frequency again replaces its values.
   static constexpr int kMaxOverrides = 8;
   static void setSimulatedSignalAt(uint16_t freq10kHz, uint8_t rssiValue, uint8_t snrValue) {
@@ -144,11 +170,11 @@ class SI4735 {
   }
   static void clearSimulatedSignalAt() { overrideCount() = 0; }
 
-  // Process-wide count of calls into any driver method that would talk to
-  // real hardware (setFrequency/setVolume/setAudioMute/
+  // Process-wide count of calls into the driver methods that talk to real
+  // hardware (setFM/setFrequency/setFMDeEmphasis/setVolume/setAudioMute/
   // getCurrentReceivedSignalQuality) -- lets a test confirm a guarded
   // RadioTuner method never reached the driver at all, not just that it
-  // didn't crash.
+  // didn't crash. getFrequency() has its own counter above.
   static int &driverCallCount() {
     static int v = 0;
     return v;
@@ -177,6 +203,14 @@ class SI4735 {
   }
   static uint8_t &lastFmDeEmphasis() {
     static uint8_t v = 0;
+    return v;
+  }
+  static bool &lastAudioMute() {
+    static bool v = false;
+    return v;
+  }
+  static bool &lastRdsEnabled() {
+    static bool v = false;
     return v;
   }
   static uint16_t &lastFmBandStart() {

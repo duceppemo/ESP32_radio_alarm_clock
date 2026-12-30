@@ -14,7 +14,9 @@
 // (https://howardhinnant.github.io/date_algorithms.html) -- correct
 // proleptic-Gregorian calendar math, so date/day-of-week rollover behaves
 // the same way the real RTClib does. Verified against Python's datetime
-// for the dates used in tests.
+// for the dates used in tests. unixtime() returns uint32_t like the real
+// one: code that subtracts two of them without widening first wraps on a
+// backwards step, and tests need to see that.
 
 #include <cstdint>
 
@@ -105,7 +107,7 @@ class DateTime {
     native_fakes_detail::civil_from_days(native_fakes_detail::floorDiv(unixtime_, 86400), y, m, d);
     return static_cast<uint8_t>(d);
   }
-  int64_t unixtime() const { return unixtime_; }
+  uint32_t unixtime() const { return static_cast<uint32_t>(unixtime_); }
 
   DateTime operator+(const TimeSpan &span) const { return DateTime(unixtime_ + span.totalseconds()); }
 

@@ -60,7 +60,7 @@ inline void pinMode(uint8_t pin, uint8_t mode) {
   (void)mode;
 }
 // Per-pin last-written output state, readable by tests (e.g. RadioTuner's
-// amp-mute GPIO) -- separate array from native_fake_digital_state() above,
+// amp-mute GPIO) -- separate array from native_fake_digital_state() below,
 // which is the *input* side tests drive to simulate a button press.
 inline uint8_t &native_fake_digital_write_value(uint8_t pin) {
   static uint8_t values[16] = {};

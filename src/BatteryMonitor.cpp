@@ -22,8 +22,10 @@ namespace {
 constexpr float kMaxPlausiblePercent = 103.0f;
 }  // namespace
 
-// NOTE: a battery plugged/unplugged after boot is NOT detected -- only the
-// state at begin() is. Three different live-resync approaches were tried
+// NOTE: a battery plugged in or swapped after boot is NOT reliably picked
+// up -- the gauge keeps the estimate it formed at begin(). (available()
+// does re-read the gauge on every call, which is how a missing battery is
+// told apart from a real one.) Three different live-resync approaches were tried
 // (quickStart() on demand, quickStart() on a timer, periodically repeating
 // begin() itself) and none were worth keeping: the first two never
 // reliably forced the gauge's SOC estimate to reflect a live swap, and the

@@ -4,9 +4,15 @@
 #include "RadioTuner.h"
 #include "RegionStore.h"
 #include "SI4735.h"
+#include "Wire.h"
+
+#include <vector>
 
 void setUp() {
   Preferences::resetAll();
+  Wire.resetFake();
+  SI4735::getFrequencyCalls() = 0;
+  native_fake_millis_value() = 0;
   SI4735::resetSimulatedRssi();
   SI4735::resetSimulatedSnr();
   SI4735::resetSimulatedPresent();
@@ -46,6 +52,19 @@ void runSeek(RadioTuner &radio) {
 void flushSettings(RadioTuner &radio) {
   native_fake_millis_value() += RadioConfig::SettingsFlushDelayMs;
   radio.update();
+}
+
+// A 13-byte FM_RDS_STATUS response as the chip sends it: status byte (0x80 =
+// ready, no error), how many groups the FIFO held including this one, then
+// a group-0A (station name) block for the given segment.
+std::vector<uint8_t> rdsNameResponse(uint8_t fifoUsed, uint8_t segment, char a, char b) {
+  std::vector<uint8_t> r(13, 0);
+  r[0] = 0x80;
+  r[3] = fifoUsed;
+  r[7] = segment & 0x03;  // Block B low byte: group 0A, this segment
+  r[10] = (uint8_t)a;
+  r[11] = (uint8_t)b;
+  return r;
 }
 }  // namespace
 
@@ -254,7 +273,7 @@ void test_tune_cancels_an_in_progress_seek() {
 }
 
 void test_seek_persists_the_found_frequency() {
-  // Regression: seekUp()/seekDown() (via climbToLocalPeak()) used to call
+  // Regression: a seek that found a station used to call
   // si4735_.setFrequency() directly without ever persisting the result, so
   // a seeked station reverted to the last explicitly-*tuned* frequency on
   // reboot or a region switch (both of which re-clamp from NVS, not from
@@ -541,7 +560,10 @@ void test_volume_down_mid_ramp_steps_from_the_live_value() {
   radio.volumeDown();  // quieter than what's actually playing, not 29
 
   TEST_ASSERT_EQUAL(9, radio.volume());
-  TEST_ASSERT_EQUAL(9, radio.persistedVolume());
+  // ...and only for now. Regression: this used to *save* 9 -- one Vol- press
+  // during a wake-up ramp permanently replaced the user's volume with the
+  // ramp's quiet step, and capped every later alarm's ramp there too.
+  TEST_ASSERT_EQUAL(30, radio.persistedVolume());
 }
 
 // persistedVolume() tracks only what setVolume() explicitly set -- never
@@ -1021,7 +1043,7 @@ void test_disabled_rds_sync_ignores_a_simulated_ct_frame_even_while_idle() {
 
 // --- RDS station name / RadioText (decodeRdsGroup() is pure logic -- no
 // Wire/SI4735 access -- so these drive it directly with hand-built raw[13]
-// arrays, matching the byte layout readRdsGroupSafely() fills in:
+// arrays, matching the byte layout readRdsStatus() fills in:
 // raw[6..7]=Block B, raw[8..9]=Block C, raw[10..11]=Block D. ---
 
 void test_station_name_and_radio_text_are_empty_before_anything_decoded() {
@@ -1301,6 +1323,280 @@ void test_poll_rds_text_does_nothing_when_radio_is_unavailable() {
   TEST_ASSERT_EQUAL_STRING("", radio.stationName());
 }
 
+// --- pollRdsText() against a scripted I2C bus (test/native_fakes/Wire.h) ---
+
+void test_poll_rds_text_flushes_the_fifo_on_a_new_frequency_before_decoding() {
+  // The chip's FIFO still holds groups from the station just left. They
+  // used to be decoded into the new station's (freshly cleared) name.
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  Wire.queueResponse(rdsNameResponse(3, 0, 'O', 'L'));  // left over from the old station
+
+  radio.pollRdsText();  // first poll on this frequency
+
+  TEST_ASSERT_EQUAL_STRING("", radio.stationName());
+  TEST_ASSERT_EQUAL(1, (int)Wire.sent().size());
+  TEST_ASSERT_EQUAL(0x24, Wire.sent()[0][0]);  // FM_RDS_STATUS
+  TEST_ASSERT_EQUAL(0x02, Wire.sent()[0][1]);  // MTFIFO: empty the FIFO
+}
+
+void test_poll_rds_text_decodes_every_queued_group_and_stops_at_an_empty_fifo() {
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  radio.pollRdsText();  // the flush
+
+  Wire.queueResponse(rdsNameResponse(2, 0, 'R', 'A'));
+  Wire.queueResponse(rdsNameResponse(1, 1, 'D', 'I'));
+  // FIFO empty: these block bytes are whatever was left in the chip's
+  // registers, not a group. Regression: they were decoded anyway, once at
+  // the end of every poll.
+  Wire.queueResponse(rdsNameResponse(0, 2, 'X', 'X'));
+  Wire.queueResponse(rdsNameResponse(1, 3, 'Z', 'Z'));  // never asked for
+
+  radio.pollRdsText();
+
+  TEST_ASSERT_EQUAL_STRING("RADI", radio.stationName());
+  TEST_ASSERT_EQUAL(4, (int)Wire.sent().size());  // the flush + three polls, then it stopped
+}
+
+void test_poll_rds_text_ignores_a_response_that_comes_back_short() {
+  // Regression: a short read (NACK, bus timeout) was padded with zeros,
+  // which decodes as a clean "group 0A, segment 0" and blanked the first
+  // two characters of the station name.
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  radio.pollRdsText();  // the flush
+
+  Wire.queueResponse(rdsNameResponse(1, 0, 'R', 'A'));
+  radio.pollRdsText();
+  TEST_ASSERT_EQUAL_STRING("RA", radio.stationName());
+
+  for (int i = 0; i < RadioConfig::RdsMaxErrRetries; i++) Wire.queueResponse({0x80, 0, 0, 1, 0});
+  radio.pollRdsText();
+
+  TEST_ASSERT_EQUAL_STRING("RA", radio.stationName());
+}
+
+void test_poll_rds_text_retries_an_error_response_by_asking_again() {
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  radio.pollRdsText();  // the flush
+
+  std::vector<uint8_t> error = rdsNameResponse(1, 0, '?', '?');
+  error[0] = 0xC0;  // ready, but ERR set
+  Wire.queueResponse(error);
+  Wire.queueResponse(rdsNameResponse(1, 0, 'R', 'A'));
+
+  radio.pollRdsText();
+
+  TEST_ASSERT_EQUAL_STRING("RA", radio.stationName());
+}
+
+void test_poll_rds_text_gives_up_on_a_chip_that_never_answers() {
+  // Nothing queued: every read comes back empty. Must return, not spin.
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+
+  radio.pollRdsText();
+  radio.pollRdsText();
+
+  TEST_ASSERT_EQUAL_STRING("", radio.stationName());
+}
+
+void test_retuning_while_muted_still_clears_the_old_stations_name() {
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  radio.pollRdsText();  // the flush
+  Wire.queueResponse(rdsNameResponse(1, 0, 'R', 'A'));
+  radio.pollRdsText();
+  TEST_ASSERT_EQUAL_STRING("RA", radio.stationName());
+
+  radio.setMuted(true);
+  radio.stepUp();
+  radio.pollRdsText();
+
+  TEST_ASSERT_EQUAL_STRING("", radio.stationName());
+}
+
+void test_decode_rds_group_replaces_unprintable_bytes_with_spaces() {
+  // Regression: any byte went into the buffer as-is. A control character
+  // there made /api/status invalid JSON, which froze the dashboard for as
+  // long as it stayed in the station name.
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+
+  uint8_t raw[13] = {};
+  raw[7] = 0;  // group 0A, segment 0
+  raw[10] = 'A';
+  raw[11] = 0x0B;
+  radio.decodeRdsGroup(raw);
+  raw[7] = 1;
+  raw[10] = 0xE9;  // an accented letter in RDS's own character set
+  raw[11] = 'B';
+  radio.decodeRdsGroup(raw);
+
+  TEST_ASSERT_EQUAL_STRING("A  B", radio.stationName());
+}
+
+// --- The cached frequency ---
+
+void test_reading_the_frequency_never_queries_the_chip() {
+  // The library's getFrequency() is an I2C round trip that retries forever
+  // while the chip reports an error. It used to be called for every
+  // dashboard poll and every screen redraw.
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+
+  radio.tune(9330);
+  radio.stepUp();
+  radio.frequency10kHz();
+  radio.frequencyMHz();
+  radio.pollRdsText();
+  radio.seekUp();
+  runSeek(radio);
+  radio.storeCurrentAsPreset(0);
+
+  TEST_ASSERT_EQUAL(0, SI4735::getFrequencyCalls());
+  TEST_ASSERT_EQUAL(radio.frequency10kHz(), radio.preset(0));
+}
+
+// --- Region changes on a running radio ---
+
+void test_changing_region_keeps_the_chip_muted_and_rds_on() {
+  // Regression: the band switch power-cycles the chip, which comes back
+  // unmuted with RDS off. Only the amp-mute pin kept a muted radio quiet,
+  // and station names stopped arriving until the next reboot.
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  TEST_ASSERT_TRUE(SI4735::lastAppliedRdsEnabled());
+  radio.setMuted(true);
+
+  region.setIndex(1);
+  radio.applyRegion();
+
+  TEST_ASSERT_TRUE(SI4735::lastAppliedAudioMute());
+  TEST_ASSERT_TRUE(SI4735::lastAppliedRdsEnabled());
+}
+
+void test_changing_region_cancels_a_seek_in_progress() {
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  SI4735::setSimulatedRssi(0);
+  SI4735::setSimulatedSnr(0);
+  radio.seekUp();
+  TEST_ASSERT_TRUE(radio.seeking());
+
+  region.setIndex(2);  // Japan: 76.0-95.0MHz
+  radio.applyRegion();
+
+  TEST_ASSERT_FALSE(radio.seeking());
+  uint16_t settled = radio.frequency10kHz();
+  for (int i = 0; i < 10; i++) {  // and nothing keeps stepping afterwards
+    native_fake_millis_value() += RadioConfig::SeekSettleMs;
+    radio.update();
+  }
+  TEST_ASSERT_EQUAL(settled, radio.frequency10kHz());
+  TEST_ASSERT_TRUE(settled >= 7600 && settled <= 9500);
+}
+
+// --- Seek ---
+
+void test_reversing_a_seek_still_returns_to_the_original_station_if_nothing_is_found() {
+  // Regression: a second seek press mid-sweep took wherever the sweep had
+  // got to as the place to come back to.
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  radio.tune(9330);
+  SI4735::setSimulatedRssi(0);
+  SI4735::setSimulatedSnr(0);
+
+  radio.seekUp();
+  for (int i = 0; i < 5; i++) {
+    native_fake_millis_value() += RadioConfig::SeekSettleMs;
+    radio.update();
+  }
+  TEST_ASSERT_TRUE(radio.frequency10kHz() != 9330);  // mid-sweep, somewhere above
+  radio.seekDown();
+  runSeek(radio);
+
+  TEST_ASSERT_EQUAL(9330, radio.frequency10kHz());
+}
+
+// --- Preset validation ---
+
+void test_store_preset_rejects_a_frequency_outside_the_band() {
+  // The dashboard and a settings import both pass whatever they were sent.
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  TEST_ASSERT_TRUE(radio.storePreset(0, 9330));
+
+  TEST_ASSERT_FALSE(radio.storePreset(0, 5000));
+  TEST_ASSERT_FALSE(radio.storePreset(0, 20000));
+  TEST_ASSERT_FALSE(radio.storePreset(radio.presetCount(), 9330));
+  TEST_ASSERT_EQUAL(9330, radio.preset(0));
+
+  TEST_ASSERT_TRUE(radio.storePreset(0, 0));  // 0 clears the slot
+  TEST_ASSERT_EQUAL(0, radio.preset(0));
+}
+
+void test_store_current_as_preset_refuses_when_there_is_no_current_station() {
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+  radio.storePreset(1, 9330);
+  SI4735::setSimulatedRssi(0);
+  SI4735::setSimulatedSnr(0);
+
+  radio.seekUp();  // mid-seek the "current" frequency is just a passing candidate
+  TEST_ASSERT_FALSE(radio.storeCurrentAsPreset(1));
+  TEST_ASSERT_EQUAL(9330, radio.preset(1));
+}
+
+void test_store_current_as_preset_does_not_wipe_the_slot_with_no_tuner() {
+  // Regression: with no tuner the frequency reads 0, and storing "the
+  // current station" from the dashboard silently cleared the preset.
+  {
+    RegionStore region;
+    region.begin();
+    RadioTuner radio(region);
+    radio.begin();
+    radio.storePreset(1, 9330);
+  }
+  SI4735::setSimulatedPresent(false);
+  RegionStore region;
+  region.begin();
+  RadioTuner radio(region);
+  radio.begin();
+
+  TEST_ASSERT_FALSE(radio.storeCurrentAsPreset(1));
+  TEST_ASSERT_EQUAL(9330, radio.preset(1));
+}
+
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
@@ -1372,5 +1668,19 @@ int main(int argc, char **argv) {
   RUN_TEST(test_decode_rds_group_ignores_an_unrelated_group_type);
   RUN_TEST(test_poll_rds_text_does_nothing_while_muted);
   RUN_TEST(test_poll_rds_text_does_nothing_when_radio_is_unavailable);
+  RUN_TEST(test_poll_rds_text_flushes_the_fifo_on_a_new_frequency_before_decoding);
+  RUN_TEST(test_poll_rds_text_decodes_every_queued_group_and_stops_at_an_empty_fifo);
+  RUN_TEST(test_poll_rds_text_ignores_a_response_that_comes_back_short);
+  RUN_TEST(test_poll_rds_text_retries_an_error_response_by_asking_again);
+  RUN_TEST(test_poll_rds_text_gives_up_on_a_chip_that_never_answers);
+  RUN_TEST(test_retuning_while_muted_still_clears_the_old_stations_name);
+  RUN_TEST(test_decode_rds_group_replaces_unprintable_bytes_with_spaces);
+  RUN_TEST(test_reading_the_frequency_never_queries_the_chip);
+  RUN_TEST(test_changing_region_keeps_the_chip_muted_and_rds_on);
+  RUN_TEST(test_changing_region_cancels_a_seek_in_progress);
+  RUN_TEST(test_reversing_a_seek_still_returns_to_the_original_station_if_nothing_is_found);
+  RUN_TEST(test_store_preset_rejects_a_frequency_outside_the_band);
+  RUN_TEST(test_store_current_as_preset_refuses_when_there_is_no_current_station);
+  RUN_TEST(test_store_current_as_preset_does_not_wipe_the_slot_with_no_tuner);
   return UNITY_END();
 }

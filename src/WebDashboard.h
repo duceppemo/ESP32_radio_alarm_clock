@@ -11,11 +11,12 @@
 #include "TimeFormatStore.h"
 #include "TimezoneStore.h"
 
-// Hosts the setup/status web dashboard described in the README's "Planned
-// Features": AP-mode WiFi provisioning on first boot, then a normal
-// dashboard reachable at NetConfig::MdnsHostname + ".local" once the device
-// has joined the home network. rtc/battery may be null (features degrade
-// gracefully) until that hardware is wired up.
+class StateLock;
+
+// Hosts the setup/status web dashboard: AP-mode WiFi provisioning on first
+// boot, then a normal dashboard reachable at NetConfig::MdnsHostname +
+// ".local" once the device has joined the home network. rtc/battery may be
+// null (features degrade gracefully).
 //
 // Once on the home network it also keeps the RTC in step with NTP (see
 // NetConfig's NTP constants for how: SNTP maintains the ESP's own clock in
@@ -24,13 +25,15 @@
 // seconds and nudged only when they disagree) and exposes an OTA
 // firmware-update page at /update via ElegantOTA.
 //
-// Login: the setup AP itself is the trust boundary (same as any open
-// provisioning AP -- you need to already be near the device to join it), so
-// the dashboard requires no login while apMode_ is true, and shows the
-// randomly-generated default password right on that AP-mode page so it can
-// be carried over to the home network. Once on the home network (STA mode),
-// every route (dashboard page, JSON API, and always /update regardless of
-// mode) requires HTTP Basic Auth against the stored admin credentials.
+// Login: during first-time setup -- on the setup AP, with no network stored
+// yet -- the dashboard requires no login (same as any open provisioning AP:
+// you need to be near the device to join it), and shows the
+// randomly-generated default password right on the page so it can be
+// carried over. From then on every route (dashboard page, JSON API, and
+// always /update regardless of mode) requires HTTP authentication against
+// the stored admin credentials (the server challenges with Digest and also
+// accepts Basic) -- including when the setup AP comes back because the
+// stored network couldn't be joined. See requireAuth().
 class WebDashboard {
  public:
   WebDashboard(AlarmClock &alarms, RadioTuner &radio, RTC_DS3231 *rtc, BatteryMonitor *battery,
@@ -54,25 +57,22 @@ class WebDashboard {
 
   // True once joined to the home network (STA mode); false while still on
   // the open setup AP, where there's no real internet uplink to sync
-  // against. For callers deciding whether syncTimeFromNtp() is worth
-  // attempting -- it already tolerates being called with no network
-  // (getLocalTime() just times out), so this isn't required, only a way to
-  // skip a pointless multi-second block when already known to be offline.
+  // against. What greys out the menu's Sync Now row.
   bool isOnline() const { return !apMode_; }
 
-  // True once the RTC has been set from NTP at least once this boot -- what
-  // main.cpp needs to gate the RDS Clock Time fallback sync ("NTP
-  // unavailable or hasn't synced yet"). Never reset back to false: a later
-  // WiFi outage shouldn't re-arm the RDS fallback when the RTC is already
-  // NTP-accurate from before it.
+  // True once the RTC has been checked against a fresh NTP time at least
+  // once this boot (and corrected if it was off) -- what main.cpp needs to
+  // gate the RDS Clock Time fallback sync ("NTP unavailable or hasn't
+  // synced yet"). Stays false with no RTC. Never reset back to false: a
+  // later WiFi outage shouldn't re-arm the RDS fallback when the RTC is
+  // already NTP-accurate from before it.
   bool hasSyncedFromNtpSuccessfully() const { return ntpSyncSucceededOnce_; }
 
   // Asks for the RTC to be re-checked against NTP on the next update()
-  // (also re-applies the timezone, so a TZ change takes effect right away
-  // instead of at the next periodic check). Normally unnecessary -- the
-  // check runs every NtpCheckIntervalMs on its own -- but MenuSystem's
-  // Date & Time screen offers a manual "Sync Now", and the timezone/
-  // settings routes call it after changing the TZ. Non-blocking.
+  // (also re-applies the timezone). Normally unnecessary -- the check runs
+  // every NtpCheckIntervalMs on its own, and update() notices a timezone
+  // change by itself -- but MenuSystem's Date & Time screen offers a manual
+  // "Sync Now". Non-blocking.
   void requestNtpSync() { ntpSyncRequested_ = true; }
 
   // Current local time straight from the ESP's SNTP-maintained clock, for
@@ -87,7 +87,8 @@ class WebDashboard {
   // The STA link is up (at boot, or after an AP-mode retry finally joined):
   // drop the AP, start mDNS, start SNTP.
   void becomeStation();
-  // (Re)starts SNTP against NtpServer with the current timezone's TZ rule.
+  // (Re)starts SNTP against NtpServer and hands libc the current
+  // timezone's TZ rule -- the only place that rule is applied.
   void startSntp();
   // The periodic RTC-vs-NTP comparison -- see NetConfig's NTP constants.
   void reconcileRtcWithNtp();
@@ -105,10 +106,19 @@ class WebDashboard {
   static void saveWifiCredentials(const String &ssid, const String &password);
   void loadOrCreateAdminCredentials();
   void saveAdminCredentials(const String &username, const String &password);
-  // Returns true (and lets the caller proceed) if authenticated or if
-  // apMode_ makes auth a no-op; otherwise sends a 401 challenge and returns
-  // false -- callers must return immediately when this returns false.
+  // First-time setup: on the setup AP with no network ever stored. The one
+  // situation with no login.
+  bool setupMode() const;
+  // Returns true (and lets the caller proceed) if authenticated or in
+  // setupMode(); otherwise sends a 401 challenge and returns false.
   bool requireAuth(AsyncWebServerRequest *request) const;
+  // False for a browser request that came from some other site's page.
+  bool sameOrigin(AsyncWebServerRequest *request) const;
+  // What every route handler starts with, after taking the state lock:
+  // 503 if the lock couldn't be had in time, 403 for a cross-site request
+  // to a route that changes something, else requireAuth(). When this
+  // returns false a reply has already been sent -- return immediately.
+  bool admit(AsyncWebServerRequest *request, const StateLock &lock, bool changesState) const;
 
   AsyncWebServer server_{80};
   AlarmClock &alarms_;
@@ -129,6 +139,9 @@ class WebDashboard {
   uint32_t restartRequestedMs_ = 0;
   bool ntpSyncSucceededOnce_ = false;
   bool ntpSyncRequested_ = false;
+  // The timezone selection libc was last given (see startSntp()); 0xFF =
+  // none yet. update() compares it against the live selection.
+  uint8_t appliedTimezoneIndex_ = 0xFF;
   uint32_t lastNtpCheckMs_ = 0;
   uint32_t lastWifiReconnectMs_ = 0;
   // AP mode with stored credentials: a non-blocking WiFi.begin() is in
