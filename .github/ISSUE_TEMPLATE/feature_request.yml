@@ -1,0 +1,24 @@
+name: Feature request
+description: Something the clock should do, or do differently
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The situation this would help with, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: What the clock, menu or dashboard would do.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware needed
+      description: Extra parts or wiring changes, if any.
+      placeholder: None

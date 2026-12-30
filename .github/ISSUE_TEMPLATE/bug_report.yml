@@ -1,0 +1,55 @@
+name: Bug report
+description: Something the clock, the dashboard or the build does wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what the clock did instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Set alarm 1 to radio wake at 07:00
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version
+      description: Shown on the boot screen, or the release or commit you built.
+      placeholder: v0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Alarms / snooze
+        - Radio
+        - On-device menu / buttons
+        - Web dashboard / WiFi
+        - Time / timezone
+        - Build / flashing
+        - Enclosure
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware
+      description: Anything that differs from the parts list and wiring table in the README.
+      placeholder: Built as documented
+  - type: textarea
+    id: log
+    attributes:
+      label: Serial log
+      description: Output of `pio device monitor` around the problem, including the reset reason printed at boot if the clock restarted. Remove your WiFi name first.
+      render: text
