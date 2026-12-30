@@ -1,6 +1,6 @@
 # Enclosure
 
-A parametric OpenSCAD draft, 173 × 75 × 77 mm, loosely after the concept render: speaker and clock display on the front, a wide snooze bar on top. The speaker stands on end, which keeps the case narrow. It has not been printed yet; treat it as a fit check.
+A parametric OpenSCAD draft, 173 × 75 × 77 mm: speaker and clock display on the front, a wide snooze bar on top. The speaker stands on end, which keeps the case narrow. It has not been printed yet; treat it as a fit check.
 
 ![Enclosure preview](preview.png)
 
@@ -53,8 +53,8 @@ These are guesses, set at the top of `alarm_clock_enclosure.scad`. Everything el
 
 ## Open points
 
-- The TFT is at the left end of the top, not the centre as in the render, so the Feather's USB-C reaches the left wall without an extension cable.
-- The speaker is on the left of the front, the mirror image of the render. It reaches the top wall, and the Feather is the only top-wall part that fits behind it.
+- The TFT is at the left end of the top so that the Feather's USB-C reaches the left wall without an extension cable.
+- The speaker is on the left of the front. It reaches the top wall, and the Feather is the only top-wall part that fits behind it.
 - Screws into the top wall and the floor are driven from the back opening, with 72 mm of headroom. Use a stubby or right-angle driver.
 - The snooze opening prints as a 64 mm bridge.
 - No mount yet for the buzzer or the mute transistor, and the slide switch has no screw holes.

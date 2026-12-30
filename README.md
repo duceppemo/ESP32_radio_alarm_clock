@@ -12,9 +12,9 @@
 [![Contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen)](CONTRIBUTING.md)
 
 <p align="center">
-  <img src="docs/images/hero.png" alt="Concept render of the alarm clock on a nightstand" width="760">
+  <img src="docs/images/hero.png" alt="Illustration of the alarm clock in its enclosure, showing 07:15" width="760">
 </p>
-<p align="center"><sub><i>AI-generated concept render. The real build is a bare board on a bench, not yet in an enclosure.</i></sub></p>
+<p align="center"><sub><i>Illustration drawn from the enclosure model's dimensions. The real build is a bare board on a bench, not yet in an enclosure.</i></sub></p>
 
 ## Features
 
@@ -73,7 +73,7 @@ The full bill of materials, with DigiKey links and prices, is in [docs/hardware.
 - **Menu buttons (D0/D1/D2 on the Feather)** — D0 selects, or goes back when held for 1 s; D1 and D2 move up and down. While an alarm rings, tapping D0 snoozes and holding it dismisses.
 - **Slide switch** — disconnects the battery. USB power bypasses it.
 
-The illustrated [user manual](docs/user-manual.md) covers setup, alarms, the radio and the dashboard.
+The illustrated [user manual](docs/user-manual.md) ([PDF](docs/user-manual.pdf)) covers setup, alarms, the radio and the dashboard.
 
 ## Status
 
@@ -81,7 +81,7 @@ Everything on the wiring table is wired and working on real hardware. Open items
 
 ## Enclosure
 
-A 3D-printable OpenSCAD draft is in [enclosure/](enclosure/): speaker and tinted display window on the front, a wide snooze bar on top. It has not been printed yet. The [assembly manual](docs/assembly-manual.md) covers wiring the electronics and fitting them into the case.
+A 3D-printable OpenSCAD draft is in [enclosure/](enclosure/): speaker and tinted display window on the front, a wide snooze bar on top. It has not been printed yet. The [assembly manual](docs/assembly-manual.md) ([PDF](docs/assembly-manual.pdf)) covers wiring the electronics and fitting them into the case.
 
 <p align="center">
   <img src="enclosure/preview.png" alt="Render of the enclosure model" width="640">
