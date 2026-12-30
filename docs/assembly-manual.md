@@ -12,7 +12,7 @@ How to build the clock. Part 1 wires and tests the electronics on a bench. Part 
 
 ### What you need
 
-- The parts in the [hardware table](../README.md#hardware).
+- The parts in the [electronics parts list](hardware.md#electronics).
 - Soldering iron and solder, thin stranded hook-up wire, heat-shrink tubing, side cutters.
 - A multimeter.
 - A computer and a USB-C data cable.
@@ -60,9 +60,9 @@ Check: **Radio** is `OK`.
 
 ### Step 4: Audio
 
-1. Solder the speaker's two leads to the amp's speaker output.
+1. Connect the speaker's two leads to the amp's speaker output. Neither lead goes to ground.
 2. Connect the radio module's audio output and ground to the amp's audio input and ground.
-3. Give the amp power and ground.
+3. Give the amp power and ground. It accepts 2.0 to 5.5 V. Power, ground and audio all enter through its 3-pin socket, which the JST PH 3-pin cable fits.
 4. Fit the mute transistor between the audio line and ground, switched by the Feather's **A4**. When A4 is high the audio line is shorted to ground and the speaker is silent.
 
 Check: open **Radio** on the Feather's screen, tap Select to unmute, and hold Up to seek a station. You should hear it. Tap Select again: it should go fully silent.
@@ -99,19 +99,10 @@ Follow [First-time setup](user-manual.md#first-time-setup) in the user manual to
 
 ### What you need
 
-| Item | Qty | Notes |
-| --- | --- | --- |
-| Printed `body`, `lid` and `small_parts` | 1 each | Files and print settings are in [enclosure/](../enclosure/) |
-| Tinted acrylic or polycarbonate sheet, 2 mm | 1 | Two panes: 123 × 41.6 mm and 28.2 × 18.4 mm |
-| Tactile switch, 6 × 6 mm, through-hole, about 5 mm tall | 4 | |
-| M2 × 6 self-tapping screw | 16 | Display, Feather, light sensor, switch carriers |
-| M2.5 × 5 self-tapping screw | 4 | Amp, RTC |
-| M3 × 6 self-tapping screw | 4 | Speaker |
-| M3 × 10 self-tapping screw | 4 | Lid |
-| Stick-on rubber foot, 10 mm | 4 | |
-| Double-sided foam tape, a dab of hot glue | | Buzzer, battery, slide switch |
+- The printed parts and everything else in the [enclosure parts list](hardware.md#enclosure).
+- Double-sided foam tape and a dab of hot glue, for the buzzer, battery and slide switch.
 
-Tools: a small Phillips screwdriver, and a **stubby or right-angle driver** for the screws inside. The case opens at the back and is only 54 mm high inside, so a normal screwdriver cannot stand upright in it.
+Tools: a small Phillips screwdriver, and a **stubby or right-angle driver** for the screws inside. The case opens at the back and is only 72 mm high inside, so a normal screwdriver cannot stand upright in it.
 
 ### Before you start
 
@@ -136,15 +127,16 @@ Tools: a small Phillips screwdriver, and a **stubby or right-angle driver** for 
 
 ![The case with its top cut away](images/enclosure-inside.png)
 
-*The model with the top wall removed, seen from the front. Red: 7-segment display. Dark blue: speaker. Black: Feather. Light grey bars with orange blocks: switch carriers and switches. Purple: light sensor. Green: amp. Mid grey: battery. Teal: radio module, on the lid.*
+*The model with the top wall removed, seen from the front. Red: 7-segment display. Dark blue: speaker, standing on end. Black: Feather. Light grey bars with orange blocks: switch carriers and switches. Purple: light sensor. Green: amp. Mid grey: battery. Teal: radio module, on the lid.*
 
 Parts on the upper level hide the screws of the parts below them. Work in the order given.
 
-### Step 1: Display
+### Step 1: Display and speaker
 
 1. Lay the body front face down.
 2. Peel the film from the large pane and lay it against the inside of the front wall, between the two stops.
 3. Lay the 7-segment display on the pane, LED face down, and fix it with four M2 screws. The display holds the pane in place.
+4. Lay the speaker behind the grille, cone towards the holes, and fix it with four M3 × 6 screws. Do not use longer screws: they would come through the front. The speaker must go in now; the Feather later covers its upper screws.
 
 ### Step 2: Caps and screen pane
 
@@ -171,11 +163,7 @@ Parts on the upper level hide the screws of the parts below them. Work in the or
 
 Fix the light sensor under its hole in the top wall with four M2 screws, the sensor chip facing the hole. Plug in its STEMMA QT cables.
 
-### Step 6: Speaker
-
-Turn the body front face down again. Lay the speaker behind the grille, cone towards the holes, and fix it with four M3 × 6 screws. Do not use longer screws: they would come through the front.
-
-### Step 7: Floor
+### Step 6: Floor
 
 Stand the body on its floor, back opening towards you.
 
@@ -184,14 +172,14 @@ Stand the body on its floor, back opening towards you.
 3. Lay the battery between the two rails. Add a strip of foam tape under it if it can slide.
 4. Push the slide switch's lever through the slot in the left wall from inside and fix the switch with hot glue. Check that it still slides.
 
-### Step 8: Lid
+### Step 7: Lid
 
 1. Slide the radio module into the guides on the inside of the lid.
 2. Feed the antenna wire out through the hole in the lid. Tie a loose knot in it on the inside so that a pull on the wire does not reach the solder joint.
 3. Stick the buzzer behind the small group of holes in the lid with foam tape.
 4. Sleeve the mute transistor in heat-shrink and let it hang in the wiring.
 
-### Step 9: Connect and close
+### Step 8: Connect and close
 
 1. Reconnect everything as in Part 1, shortening wires where they are in the way. If a STEMMA QT cable does not reach, change the order of the chain or use a longer cable.
 2. Keep the antenna wire and the audio wires away from the battery leads and the speaker.

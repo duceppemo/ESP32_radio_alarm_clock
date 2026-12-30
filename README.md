@@ -29,28 +29,9 @@
 
 ## Hardware
 
-| Qty | Part | P/N | DigiKey | Purpose |
-| --- | --- | --- | --- | --- |
-| 1 | Adafruit ESP32-S3 Reverse TFT Feather | 5691 | 1528-5691-ND | MCU, TFT, menu buttons, charger, battery gauge |
-| 1 | Adafruit STEMMA QT DS3231 Precision RTC | 5188 | 1528-5188-ND | Timekeeping |
-| 1 | CR1220 coin cell | TBD | TBD | RTC backup |
-| 1 | Adafruit STEMMA QT VEML7700 | 4162 | 1528-2891-ND | Ambient light sensor |
-| 1 | Adafruit 1.2" 4-digit 7-segment, I2C backpack, red | 1270 | 1528-1876-ND | Clock display |
-| 1 | SI4730-D60 AM/FM receiver module (PL102BA-S V2.1) | SI4730-D60-GMR | — | Tuner (the firmware uses FM only) |
-| 1 | FM wire antenna, about 75 cm | TBD | TBD | To the radio module's ANT pad |
-| 1 | Adafruit STEMMA Audio Amp, mono | 5647 | 1528-5647-ND | Speaker amplifier |
-| 1 | Speaker, 4 Ω 3 W, enclosed | 3351 | 3351-ND | Radio audio |
-| 1 | Mute transistor | TBD | TBD | Shunts the radio-to-amp audio line to ground |
-| 1 | Passive piezo buzzer | TBD | TBD | Alarm tones |
-| 1 | Panel-mount tactile button | TBD | TBD | Snooze |
-| 2 | Panel-mount tactile button, low-profile | TBD | TBD | Volume up / down |
-| 1 | Single-cell 3.7 V LiPo battery | TBD | TBD | Power |
-| 1 | SPDT slide switch | TBD | TBD | Battery on/off |
-| 3 | JST SH 4-pin cable (STEMMA QT) | 4210 | 1528-4210-ND | I2C links |
-| 1 | JST SH 4-pin to male header cable | 4209 | 1528-4209-ND | I2C to the radio module |
-| 2 | JST PH 3-pin to male header cable | 3893 | 1528-2696-ND | Not yet assigned |
+An Adafruit ESP32-S3 Reverse TFT Feather with a DS3231 clock, a VEML7700 light sensor, a 1.2" red 7-segment display, an SI4730 FM radio module, a small class-D amp and a 3 W speaker. About $91 of priced parts, plus the radio module.
 
-The [enclosure](enclosure/) replaces the three panel-mount buttons with four 6 × 6 mm tactile switches and adds two tinted panes, screws and feet; see its [parts list](enclosure/README.md#parts-to-add).
+The full bill of materials, with DigiKey links and prices, is in [docs/hardware.md](docs/hardware.md). It has a separate section for the [enclosure's parts](docs/hardware.md#enclosure).
 
 ## Wiring
 
@@ -100,7 +81,7 @@ Everything on the wiring table is wired and working on real hardware. Open items
 
 ## Enclosure
 
-A 3D-printable OpenSCAD draft is in [enclosure/](enclosure/): display and speaker on the front behind a tinted pane, a wide snooze bar on top. It has not been printed yet. The [assembly manual](docs/assembly-manual.md) covers wiring the electronics and fitting them into the case.
+A 3D-printable OpenSCAD draft is in [enclosure/](enclosure/): speaker and tinted display window on the front, a wide snooze bar on top. It has not been printed yet. The [assembly manual](docs/assembly-manual.md) covers wiring the electronics and fitting them into the case.
 
 <p align="center">
   <img src="enclosure/preview.png" alt="Render of the enclosure model" width="640">
